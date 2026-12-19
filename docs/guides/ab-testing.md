@@ -1,8 +1,12 @@
 # A/B testing
 
-An A/B test is a `split` step inside an [automation](./automations.md). It routes each person
-to one of 2–4 weighted message variants, then every path converges back to the next step in
-the journey.
+There are two kinds of A/B test:
+
+- **In a journey**: a `split` step inside an [automation](./automations.md). It routes each
+  person to one of 2–4 weighted message variants, then every path converges back to the next
+  step in the journey. Most of this guide covers it.
+- **On a broadcast**: 2–4 versions of a one-off message, each sent to a share of the segment.
+  See [Broadcasts](#broadcasts) at the end.
 
 ![A welcome A/B test in the journey editor: the trigger flows into an "A/B test" split that branches to Variant A and Variant B email sends before converging on Exit, with a live A/B results panel showing each variant's conversions](../images/ab-test-journey.png)
 
@@ -98,6 +102,35 @@ measure a goal:
 Realistic A/B tests measure a goal that happens some time after the message is sent — which is
 why the example above waits 3 days before the run exits. See [Concepts](../CONCEPTS.md) for how
 runs, goals, and versions relate.
+
+## Broadcasts
+
+A broadcast can test 2–4 versions of its message.
+
+1. Open a draft broadcast and choose **Test another version** in the A/B test panel.
+2. Pick a version to edit it in the composer. Version A is the broadcast's own content. B–D
+   start as copies of A, and any subject, preheader or body they leave blank sends A's. Layout,
+   brand, sender, channel and audience are shared by every version.
+3. Set each version's **weight** and choose how the leader is picked: **open rate** (the default
+   for email) or **click rate** (the default for SMS and push).
+4. Send. The confirmation says how many versions go out.
+
+**The split is exact.** Weights are turned into exact head counts (largest remainder), so a
+50/50 test on 9 people goes 5 and 4. Who gets which version is fixed when the broadcast is sent
+and stored on each recipient (`broadcast_recipients.variant`), so retrying failed recipients
+sends them the same version. People are ordered by a hash of their id and the broadcast's, so
+the split doesn't depend on the order the segment returns them.
+
+**Results.** The delivery report shows each version's sent, delivered, opened and clicked
+counts, with rates out of messages sent. A version is marked **leading** once every version has
+sends and one of them is strictly ahead on the chosen rate. Opens and clicks come from the
+provider's delivery webhooks, so a provider that doesn't report them shows zero. The MCP
+`get_broadcast` tool returns the same numbers under `ab_test`.
+
+Liquid can read the version as `{{ broadcast.variant }}`, for example to tag links.
+
+Broadcasts don't yet hold back part of the audience and send the winner to the rest later. To
+do that by hand, test on a smaller segment first, then send the winning version to the rest.
 
 ## Next
 

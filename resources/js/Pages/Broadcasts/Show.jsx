@@ -21,7 +21,7 @@ function reasonLabel(error, channel) {
     return typeof known === 'string' ? known : (known[channel] ?? Object.values(known)[0]);
 }
 
-export default function Show({ workspace, broadcast, counts, reasons, recipients, filters }) {
+export default function Show({ workspace, broadcast, counts, abTest = null, reasons, recipients, filters }) {
     const { errors } = usePage().props;
     const segments = [
         { key: 'sent', value: counts.sent, bar: 'bg-emerald-400/80' },
@@ -82,6 +82,8 @@ export default function Show({ workspace, broadcast, counts, reasons, recipients
                 </>}
         </section>
 
+        {abTest && <AbResults abTest={abTest} />}
+
         {reasons.length > 0 && <section className={`${panelClass} mt-6`}>
             <h2 className="font-semibold">Why people were skipped or failed</h2>
             <div className="mt-4 divide-y divide-white/[0.07]">
@@ -118,6 +120,7 @@ export default function Show({ workspace, broadcast, counts, reasons, recipients
                         <thead>
                             <tr className="text-xs uppercase tracking-wider text-slate-400">
                                 <th className="pb-3 pr-4 font-medium">Person</th>
+                                {abTest && <th className="pb-3 pr-4 font-medium">Version</th>}
                                 <th className="pb-3 pr-4 font-medium">Status</th>
                                 <th className="pb-3 pr-4 font-medium">Reason</th>
                                 <th className="pb-3 font-medium">Sent</th>
@@ -135,6 +138,7 @@ export default function Show({ workspace, broadcast, counts, reasons, recipients
                                             </Link>
                                             : <span className="text-slate-400">Deleted person</span>}
                                     </td>
+                                    {abTest && <td className="py-3 pr-4 text-xs text-slate-300">{recipient.variant ?? '—'}</td>}
                                     <td className="py-3 pr-4"><StatusBadge status={recipient.status} /></td>
                                     <td className="max-w-md py-3 pr-4 text-xs text-slate-400">
                                         {recipient.error
@@ -157,6 +161,42 @@ export default function Show({ workspace, broadcast, counts, reasons, recipients
             </div>}
         </section>
     </Layout>;
+}
+
+function AbResults({ abTest }) {
+    const byClicks = abTest.metric === 'clicked';
+    const rateOf = (variant) => (byClicks ? variant.click_rate : variant.open_rate);
+    return <section className={`${panelClass} mt-6`}>
+        <h2 className="font-semibold">A/B results</h2>
+        <p className="mt-1 text-xs leading-5 text-slate-400">
+            {abTest.leading ? `Version ${abTest.leading} is ahead on ${byClicks ? 'click' : 'open'} rate.` : `No version is ahead on ${byClicks ? 'click' : 'open'} rate yet.`}
+            {' '}Opens and clicks come from your provider's tracking, so they keep coming in for a few days after the send. Rates are out of messages sent.
+        </p>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {abTest.variants.map((variant) => {
+                const rate = rateOf(variant);
+                return <div key={variant.key} className={`rounded-lg border p-4 ${abTest.leading === variant.key ? 'border-emerald-400/50 bg-emerald-400/5' : 'border-white/10 bg-slate-950/40'}`}>
+                    <div className="flex items-center justify-between gap-3 text-sm">
+                        <span className="font-medium">Version {variant.key}{abTest.leading === variant.key && <span className="ml-2 rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">leading</span>}</span>
+                        <span className="text-slate-200">{rate === null ? '—' : `${rate}%`}</span>
+                    </div>
+                    {variant.subject && <p className="mt-1 truncate text-xs text-slate-400" title={variant.subject}>{variant.subject}</p>}
+                    <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(100, rate ?? 0)}%` }} /></div>
+                    <dl className="mt-3 grid grid-cols-4 gap-2 text-xs">
+                        <Mini label="Sent" value={variant.sent} />
+                        <Mini label="Delivered" value={variant.delivered} />
+                        <Mini label="Opened" value={variant.opened} hint={variant.open_rate !== null ? `${variant.open_rate}%` : null} />
+                        <Mini label="Clicked" value={variant.clicked} hint={variant.click_rate !== null ? `${variant.click_rate}%` : null} />
+                    </dl>
+                    {(variant.skipped > 0 || variant.failed > 0) && <p className="mt-2 text-[11px] text-slate-500">{variant.skipped} skipped · {variant.failed} failed of {variant.recipients}</p>}
+                </div>;
+            })}
+        </div>
+    </section>;
+}
+
+function Mini({ label, value, hint }) {
+    return <div><dt className="uppercase tracking-wider text-slate-500">{label}</dt><dd className="mt-0.5 text-slate-200">{value}{hint && <span className="ml-1 text-slate-500">{hint}</span>}</dd></div>;
 }
 
 function Stat({ label, value, tone, hint }) {

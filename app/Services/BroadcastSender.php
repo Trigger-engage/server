@@ -32,8 +32,12 @@ class BroadcastSender
                 throw ValidationException::withMessages(['broadcast' => 'The selected segment has no members.']);
             }
 
+            // Under an A/B test each person is given their version now, so a
+            // retry or a redelivered job sends them the same one again.
+            $variants = app(BroadcastVariants::class)->assign($locked, $personIds, $locked->variants);
+
             $now = now();
-            $locked->recipients()->insertOrIgnore($personIds->map(fn ($id) => ['broadcast_id' => $locked->id, 'person_id' => $id, 'status' => 'queued', 'created_at' => $now, 'updated_at' => $now])->all());
+            $locked->recipients()->insertOrIgnore($personIds->map(fn ($id) => ['broadcast_id' => $locked->id, 'person_id' => $id, 'variant' => $variants[$id] ?? null, 'status' => 'queued', 'created_at' => $now, 'updated_at' => $now])->all());
             $locked->update(['status' => 'sending', 'started_at' => $now]);
 
             return $locked->recipients()->pluck('id')->all();

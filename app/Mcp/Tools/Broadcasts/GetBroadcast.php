@@ -8,10 +8,11 @@ use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Services\BroadcastAudience;
+use TriggerEngage\Server\Services\BroadcastVariants;
 
 class GetBroadcast extends Tool
 {
-    public function __construct(protected BroadcastAudience $audience) {}
+    public function __construct(protected BroadcastAudience $audience, protected BroadcastVariants $variants) {}
 
     public function name(): string
     {
@@ -27,7 +28,8 @@ class GetBroadcast extends Tool
     {
         return 'One broadcast\'s delivery report: its content, audience, outcome counts (sent, skipped, failed, still '
             .'pending), every distinct skip or failure reason with how many people it hit, and a sample of the people '
-            .'who were skipped or failed. A draft shows its pre-send audience estimate instead.';
+            .'who were skipped or failed. A draft shows its pre-send audience estimate instead. Under an A/B test, '
+            .'ab_test lists each version with its sends, opens, clicks and rates, and which version leads.';
     }
 
     public function properties(): array
@@ -81,6 +83,7 @@ class GetBroadcast extends Tool
                 'pending' => (int) (($counts['queued'] ?? 0) + ($counts['sending'] ?? 0)),
                 'total' => (int) $counts->sum(),
             ],
+            'ab_test' => $this->abTest($broadcast, $context),
             'reasons' => $broadcast->recipients()
                 ->whereIn('status', ['skipped', 'failed'])
                 ->selectRaw('status, error, count(*) as total')
@@ -106,5 +109,18 @@ class GetBroadcast extends Tool
                     'message_id' => $recipient->message_id,
                 ])->values()->all(),
         ];
+    }
+
+    /** @return array<string, mixed>|null */
+    protected function abTest(Broadcast $broadcast, Context $context): ?array
+    {
+        $results = $this->variants->results($broadcast);
+        if ($results === null) {
+            return null;
+        }
+
+        $results['variants'] = array_map(fn (array $variant) => [...$variant, 'subject' => $context->redactor->text($variant['subject'])], $results['variants']);
+
+        return $results;
     }
 }
