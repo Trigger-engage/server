@@ -43,6 +43,7 @@ class SendTest extends Tool
         return [
             'template_id' => ['type' => 'integer', 'description' => 'Give this or broadcast_id.'],
             'broadcast_id' => ['type' => 'integer', 'description' => 'A draft broadcast to test.'],
+            'variant' => ['type' => 'string', 'enum' => ['A', 'B', 'C', 'D'], 'description' => 'Under an A/B test, which version to send (default A).'],
             ...$this->personProperties('Fill it in with this person\'s profile'),
             'event' => ['type' => 'object', 'description' => 'Event payload for {{ event.* }}.'],
         ];
@@ -53,6 +54,7 @@ class SendTest extends Tool
         return [
             'template_id' => ['nullable', 'integer', 'required_without:broadcast_id', 'prohibits:broadcast_id'],
             'broadcast_id' => ['nullable', 'integer', 'required_without:template_id'],
+            'variant' => ['nullable', 'in:A,B,C,D'],
             ...$this->personRules(required: false),
             'event' => ['nullable', 'array'],
         ];
@@ -67,7 +69,11 @@ class SendTest extends Tool
         if (filled($arguments['broadcast_id'] ?? null)) {
             /** @var Broadcast $broadcast */
             $broadcast = $this->findOwned(Broadcast::class, $arguments['broadcast_id'], $context, 'broadcast');
-            $template = $broadcast->messageTemplate();
+            $variant = $arguments['variant'] ?? null;
+            if ($variant && $variant !== 'A' && ! $broadcast->variants->contains('key', $variant)) {
+                throw new ToolError("Broadcast {$broadcast->id} has no version {$variant}.");
+            }
+            $template = $broadcast->messageTemplate($variant);
             $channel = $broadcast->channelConfiguration;
             $subject = $broadcast;
         } else {

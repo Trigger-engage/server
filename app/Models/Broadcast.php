@@ -18,7 +18,11 @@ class Broadcast extends Model
         'ab_winner_after_hours' => 'integer',
         'ab_winner_sent_at' => 'datetime',
         'ab_winner_auto_skipped_at' => 'datetime',
+        'goal_window_days' => 'integer',
     ];
+
+    /** The goal windows the composer offers, in days. */
+    public const GOAL_WINDOWS = [1, 3, 7, 14, 30];
 
     /**
      * A broadcast can only be composed while it is still a draft; once it starts
@@ -72,10 +76,28 @@ class Broadcast extends Model
         return $this->variants->count() >= 2;
     }
 
-    /** The rate that decides the leading version: opens for email, clicks elsewhere. */
+    /**
+     * The rate that decides the leading version. Without a choice: the goal if
+     * there is one, else opens for email and clicks elsewhere. A choice of
+     * "converted" with the goal since removed falls back the same way.
+     */
     public function abMetric(): string
     {
-        return $this->ab_metric ?: ($this->channel === 'email' ? 'opened' : 'clicked');
+        if ($this->ab_metric && ($this->ab_metric !== 'converted' || $this->hasGoal())) {
+            return $this->ab_metric;
+        }
+
+        return $this->hasGoal() ? 'converted' : ($this->channel === 'email' ? 'opened' : 'clicked');
+    }
+
+    public function hasGoal(): bool
+    {
+        return $this->goal_event_id !== null;
+    }
+
+    public function goalEvent(): BelongsTo
+    {
+        return $this->belongsTo(Event::class, 'goal_event_id');
     }
 
     public function variants(): HasMany

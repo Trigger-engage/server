@@ -47,6 +47,7 @@ class ProcessDeliveryWebhook implements ShouldQueue
                 Str::contains($kind, ['opened']) => ['opened_at' => now()],
                 Str::contains($kind, ['clicked']) => ['clicked_at' => now()],
                 Str::contains($kind, ['bounced']) => ['status' => 'bounced', 'bounced_at' => now()],
+                Str::contains($kind, ['unsubscribed']) => ['unsubscribed_at' => $message->unsubscribed_at ?? now()],
                 Str::contains($kind, ['failed', 'rejected', 'expired']) => ['status' => 'failed'],
                 default => [],
             };

@@ -22,7 +22,7 @@ function reasonLabel(error, channel) {
     return typeof known === 'string' ? known : (known[channel] ?? Object.values(known)[0]);
 }
 
-export default function Show({ workspace, broadcast, counts, abTest = null, reasons, recipients, filters }) {
+export default function Show({ workspace, broadcast, counts, abTest = null, goal = null, reasons, recipients, filters }) {
     const { errors } = usePage().props;
     const segments = [
         { key: 'sent', value: counts.sent, bar: 'bg-emerald-400/80' },
@@ -83,6 +83,10 @@ export default function Show({ workspace, broadcast, counts, abTest = null, reas
                                 ? <Stat label="Waiting for the winner" value={counts.held} tone="text-sky-200" hint={`Of ${counts.total} in the audience`} />
                                 : <Stat label="Total" value={counts.total} tone="text-slate-200" />}
                     </div>
+                    {goal && !abTest && <p className="mt-5 border-t border-white/[0.07] pt-4 text-sm text-slate-300">
+                        <span className="font-semibold text-emerald-300">{goal.converted}</span> of {goal.sent} {goal.sent === 1 ? 'person' : 'people'}{goal.conversion_rate !== null && ` (${goal.conversion_rate}%)`} did <span className="font-mono text-xs">{goal.event}</span> within {goal.window_days} {goal.window_days === 1 ? 'day' : 'days'}.
+                        <span className="ml-1 text-xs text-slate-500">{goalClosing(goal)}</span>
+                    </p>}
                 </>}
         </section>
 
@@ -168,35 +172,63 @@ export default function Show({ workspace, broadcast, counts, abTest = null, reas
     </Layout>;
 }
 
+const METRIC = {
+    opened: { name: 'open rate', rate: 'open_rate' },
+    clicked: { name: 'click rate', rate: 'click_rate' },
+    converted: { name: 'goal conversion rate', rate: 'conversion_rate' },
+};
+
+function goalClosing(goal) {
+    if (!goal.closes_at) return '';
+    const closes = new Date(goal.closes_at);
+    return closes > new Date() ? `Still counting until ${closes.toLocaleString()}.` : `Counted until ${closes.toLocaleString()}.`;
+}
+
+function verdictText(abTest) {
+    const metric = METRIC[abTest.metric];
+    const lead = abTest.leading ? `Version ${abTest.leading} is ahead on ${metric.name}` : null;
+    if (abTest.verdict === 'clear' && lead) return `${lead}, and the gap is big enough to trust (${abTest.confidence}% confidence).`;
+    if (abTest.verdict === 'not_clear' && lead) return `${lead}, but the gap could still be chance (${abTest.confidence}% confidence). Give it more time, or treat the versions as about even.`;
+    if (abTest.verdict === 'too_early') return `${lead ? `${lead}, but it's` : "It's"} too early to call. Each version needs at least 30 sends, and some results coming in, before the gap means much.`;
+    return `The versions are level on ${metric.name} so far.`;
+}
+
 function AbResults({ abTest, broadcast, error }) {
-    const byClicks = abTest.metric === 'clicked';
-    const rateOf = (variant) => (byClicks ? variant.click_rate : variant.open_rate);
+    const metric = METRIC[abTest.metric];
     const group = abTest.test_group;
+    const withGoal = Boolean(abTest.goal);
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">A/B results</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-300">{verdictText(abTest)}</p>
         <p className="mt-1 text-xs leading-5 text-slate-400">
-            {abTest.leading ? `Version ${abTest.leading} is ahead on ${byClicks ? 'click' : 'open'} rate.` : `No version is ahead on ${byClicks ? 'click' : 'open'} rate yet.`}
-            {group && ` These numbers are from the ${group.percent}% test group.`}
-            {' '}Opens and clicks come from your provider's tracking, so they keep coming in for a few days after the send. Rates are out of messages sent.
+            {withGoal && <>Goal: <span className="font-mono">{abTest.goal.event}</span> within {abTest.goal.window_days} {abTest.goal.window_days === 1 ? 'day' : 'days'} of the send. {goalClosing(abTest.goal)} </>}
+            {group && `These numbers are from the ${group.percent}% test group. `}
+            Opens and clicks come from your provider's tracking, so they keep coming in for a few days. Rates are out of messages sent.
+            {abTest.metric === 'opened' && ' Open rates run high because Apple Mail opens emails on its own.'}
         </p>
         {group && <WinnerSend abTest={abTest} group={group} broadcast={broadcast} error={error} />}
         <div className="mt-4 grid gap-3 md:grid-cols-2">
             {abTest.variants.map((variant) => {
-                const rate = rateOf(variant);
+                const rate = variant[metric.rate];
                 return <div key={variant.key} className={`rounded-lg border p-4 ${abTest.leading === variant.key ? 'border-emerald-400/50 bg-emerald-400/5' : 'border-white/10 bg-slate-950/40'}`}>
                     <div className="flex items-center justify-between gap-3 text-sm">
                         <span className="font-medium">Version {variant.key}{abTest.leading === variant.key && <span className="ml-2 rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">leading</span>}</span>
-                        <span className="text-slate-200">{rate === null ? '—' : `${rate}%`}</span>
+                        <span className="text-slate-200" title={metric.name}>{rate === null ? '—' : `${rate}%`}</span>
                     </div>
                     {variant.subject && <p className="mt-1 truncate text-xs text-slate-400" title={variant.subject}>{variant.subject}</p>}
                     <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(100, rate ?? 0)}%` }} /></div>
-                    <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                    <dl className="mt-3 grid grid-cols-3 gap-x-2 gap-y-3 text-xs">
                         <Mini label="Sent" value={variant.sent} />
                         <Mini label="Delivered" value={variant.delivered} />
                         <Mini label="Opened" value={variant.opened} hint={variant.open_rate !== null ? `${variant.open_rate}%` : null} />
                         <Mini label="Clicked" value={variant.clicked} hint={variant.click_rate !== null ? `${variant.click_rate}%` : null} />
+                        <Mini label="Unsubscribed" value={variant.unsubscribed} hint={variant.unsubscribe_rate ? `${variant.unsubscribe_rate}%` : null} warn={variant.unsubscribed > 0} />
+                        {withGoal && <Mini label="Converted" value={variant.converted} hint={variant.conversion_rate !== null ? `${variant.conversion_rate}%` : null} />}
                     </dl>
-                    {(variant.skipped > 0 || variant.failed > 0) && <p className="mt-2 text-[11px] text-slate-500">{variant.skipped} skipped · {variant.failed} failed of {variant.recipients}</p>}
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span>{(variant.skipped > 0 || variant.failed > 0) ? `${variant.skipped} skipped · ${variant.failed} failed of ${variant.recipients}` : ''}</span>
+                        <Link href={engagePath(`messages?broadcast=${broadcast.id}&variant=${variant.key}`)} className="font-medium text-emerald-300 hover:text-emerald-200">Version {variant.key}'s messages →</Link>
+                    </div>
                 </div>;
             })}
         </div>
@@ -257,8 +289,8 @@ function WinnerSend({ abTest, group, broadcast, error }) {
     </div>;
 }
 
-function Mini({ label, value, hint }) {
-    return <div><dt className="uppercase tracking-wider text-slate-500">{label}</dt><dd className="mt-0.5 text-slate-200">{value}{hint && <span className="ml-1 text-slate-500">{hint}</span>}</dd></div>;
+function Mini({ label, value, hint, warn = false }) {
+    return <div><dt className="uppercase tracking-wider text-slate-500">{label}</dt><dd className={`mt-0.5 ${warn ? 'text-amber-200' : 'text-slate-200'}`}>{value}{hint && <span className="ml-1 text-slate-500">{hint}</span>}</dd></div>;
 }
 
 function Stat({ label, value, tone, hint }) {

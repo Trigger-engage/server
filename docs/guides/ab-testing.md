@@ -112,8 +112,24 @@ A broadcast can test 2–4 versions of its message.
    start as copies of A, and any subject, preheader or body they leave blank sends A's. Layout,
    brand, sender, channel and audience are shared by every version.
 3. Set each version's **weight** and choose how the leader is picked: **open rate** (the default
-   for email) or **click rate** (the default for SMS and push).
-4. Send. The confirmation says how many versions go out.
+   for email), **click rate** (the default for SMS and push), or **goal conversions** (the default
+   once the broadcast has a goal, see below). Open rates run high because Apple Mail opens
+   emails on its own, so the panel says so when open rate is picked.
+4. Read the size hint under the versions. It estimates the smallest gap this audience can
+   reliably detect (95% confidence, 80% power), from the workspace's own rate for the channel
+   over the last 90 days, or a typical rate when there are fewer than 200 recent sends.
+5. **Send a test** of any version to an address you type (email only). It saves your edits first,
+   puts `[Test]` in the subject, and fills in the sample preview profile.
+6. Send. The confirmation says how many versions go out.
+
+### Goals
+
+Any broadcast, tested or not, can have a **goal**: a tracked event that counts as success when
+a recipient does it within 1, 3, 7, 14 or 30 days of the send starting, for example
+`session_booked` within 7 days. The window runs from when the broadcast started sending, the
+same moment for every version. The delivery report counts conversions out of messages sent, per
+version under a test, or as one line for an untested broadcast. A conversion isn't exclusive: someone who
+books inside the windows of two broadcasts counts for both.
 
 **The split is exact.** Weights are turned into exact head counts (largest remainder), so a
 50/50 test on 9 people goes 5 and 4. Who gets which version is fixed when the broadcast is sent
@@ -121,11 +137,29 @@ and stored on each recipient (`broadcast_recipients.variant`), so retrying faile
 sends them the same version. People are ordered by a hash of their id and the broadcast's, so
 the split doesn't depend on the order the segment returns them.
 
-**Results.** The delivery report shows each version's sent, delivered, opened and clicked
-counts, with rates out of messages sent. A version is marked **leading** once every version has
-sends and one of them is strictly ahead on the chosen rate. Opens and clicks come from the
-provider's delivery webhooks, so a provider that doesn't report them shows zero. The MCP
-`get_broadcast` tool returns the same numbers under `ab_test`.
+**Results.** The delivery report shows each version's sent, delivered, opened, clicked,
+unsubscribed and (with a goal) converted counts, with rates out of messages sent. A version is
+marked **leading** once every version has sends and one of them is strictly ahead on the chosen
+rate. Opens, clicks and provider-reported unsubscribes come from the delivery webhooks, so a
+provider that doesn't report them shows zero. Unsubscribes from the email's own unsubscribe
+page are traced to the message that carried the link (`messages.unsubscribed_at`), and undoing
+one takes it off the count.
+
+**Can you trust the gap?** A two-proportion z-test compares the leader with the runner-up on
+the chosen metric and gives a verdict:
+
+| Verdict | When |
+|---|---|
+| `too_early` | A version has fewer than 30 sends, or nothing has been opened, clicked or converted yet |
+| `not_clear` | The leader is ahead, but with less than 95% confidence |
+| `clear` | 95% confidence or more |
+
+Each version links to its own messages (`/messages?broadcast=<id>&variant=B`).
+
+**MCP.** `get_broadcast` returns the results under `ab_test` (with `verdict` and `confidence`)
+and the goal under `goal`. `update_broadcast_draft` takes `goal_event` (an event name; empty
+string removes it) and `goal_window_days`, and `ab_test.leader_by` can be `converted` once there
+is a goal. `send_test` takes a `variant`.
 
 Liquid can read the version as `{{ broadcast.variant }}`, for example to tag links.
 

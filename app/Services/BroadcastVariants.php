@@ -2,6 +2,7 @@
 
 namespace TriggerEngage\Server\Services;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -14,7 +15,7 @@ use TriggerEngage\Server\Models\BroadcastVariant;
  */
 class BroadcastVariants
 {
-    public const METRICS = ['opened', 'clicked'];
+    public const METRICS = ['opened', 'clicked', 'converted'];
 
     /**
      * Replace a draft's versions. Keys are given in order (A, B, C, D), so the
@@ -162,26 +163,116 @@ class BroadcastVariants
 
     /**
      * How each version did. Rates are over messages sent, since a skipped
-     * person never had a chance to open anything. Opens and clicks come from
-     * the provider's webhooks, so a channel that reports neither shows zero.
+     * person never had a chance to open anything. Opens, clicks and
+     * provider-reported unsubscribes come from the delivery webhooks, so a
+     * channel that reports none of them shows zero. Conversions count people
+     * who did the broadcast's goal event within its window.
      *
-     * @return array{metric: string, leading: string|null, variants: array<int, array<string, mixed>>}|null
+     * @return array<string, mixed>|null
      */
     public function results(Broadcast $broadcast): ?array
     {
-        $broadcast->loadMissing('variants');
+        $broadcast->loadMissing('variants', 'goalEvent');
         if (! $broadcast->isAbTest()) {
             return null;
         }
 
-        $rows = DB::table('broadcast_recipients')
-            ->leftJoin('messages', 'messages.id', '=', 'broadcast_recipients.message_id')
-            ->where('broadcast_recipients.broadcast_id', $broadcast->id)
+        $rows = $this->outcomeQuery($broadcast)
             // The test's own numbers: the winner's send to everyone else would
             // swamp its version's rates and make the comparison meaningless.
             ->where('broadcast_recipients.winner_send', false)
             ->groupBy('broadcast_recipients.variant')
             ->selectRaw('broadcast_recipients.variant as variant')
+            ->get()
+            ->keyBy('variant');
+
+        $metric = $broadcast->abMetric();
+        $rateKey = self::RATE_KEYS[$metric];
+
+        $variants = $broadcast->variants->map(function (BroadcastVariant $variant) use ($rows, $broadcast) {
+            $row = $rows->get($variant->key);
+            $content = $broadcast->messageTemplate($variant->key);
+
+            return [
+                'key' => $variant->key,
+                'weight' => $variant->weight,
+                'subject' => $content->subject,
+                ...$this->outcomeNumbers($row),
+            ];
+        })->values();
+
+        return [
+            'metric' => $metric,
+            'leading' => $this->leading($variants, $rateKey),
+            ...$this->confidence($variants, $metric),
+            'goal' => $this->goalDescription($broadcast),
+            'variants' => $variants->all(),
+            'test_group' => $this->testGroup($broadcast),
+        ];
+    }
+
+    /**
+     * The goal result for any sent broadcast, tested or not: how many people
+     * did the goal event within the window.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function goal(Broadcast $broadcast): ?array
+    {
+        $broadcast->loadMissing('goalEvent');
+        if (! $broadcast->hasGoal() || ! $broadcast->started_at) {
+            return null;
+        }
+
+        $numbers = $this->outcomeNumbers($this->outcomeQuery($broadcast)->first());
+
+        return [
+            ...$this->goalDescription($broadcast),
+            'sent' => $numbers['sent'],
+            'converted' => $numbers['converted'],
+            'conversion_rate' => $numbers['conversion_rate'],
+        ];
+    }
+
+    /**
+     * The workspace's own recent rates for a channel, to estimate before a
+     * send how big a gap a test can pick up. Falls back to typical rates when
+     * there are too few recent sends to go on.
+     *
+     * @return array{opened: float, clicked: float, source: string}
+     */
+    public function baselines(Broadcast $broadcast): array
+    {
+        $row = DB::table('messages')
+            ->where('workspace_id', $broadcast->workspace_id)
+            ->where('channel', $broadcast->channel)
+            ->whereNotNull('sent_at')
+            ->where('sent_at', '>=', now()->subDays(90))
+            ->selectRaw('count(*) as sent, count(opened_at) as opened, count(clicked_at) as clicked')
+            ->first();
+
+        $sent = (int) ($row->sent ?? 0);
+        if ($sent >= 200) {
+            return [
+                'opened' => round((int) $row->opened / $sent, 4),
+                'clicked' => round((int) $row->clicked / $sent, 4),
+                'source' => 'history',
+            ];
+        }
+
+        return ['opened' => 0.25, 'clicked' => 0.03, 'source' => 'typical'];
+    }
+
+    public const RATE_KEYS = ['opened' => 'open_rate', 'clicked' => 'click_rate', 'converted' => 'conversion_rate'];
+
+    /** Below this many sends per version a verdict is noise, so none is given. */
+    public const MIN_SENDS_FOR_VERDICT = 30;
+
+    protected function outcomeQuery(Broadcast $broadcast): Builder
+    {
+        $query = DB::table('broadcast_recipients')
+            ->leftJoin('messages', 'messages.id', '=', 'broadcast_recipients.message_id')
+            ->where('broadcast_recipients.broadcast_id', $broadcast->id)
             ->selectRaw('count(*) as recipients')
             ->selectRaw("sum(case when broadcast_recipients.status = 'sent' then 1 else 0 end) as sent")
             ->selectRaw("sum(case when broadcast_recipients.status = 'skipped' then 1 else 0 end) as skipped")
@@ -189,38 +280,66 @@ class BroadcastVariants
             ->selectRaw('count(messages.delivered_at) as delivered')
             ->selectRaw('count(messages.opened_at) as opened')
             ->selectRaw('count(messages.clicked_at) as clicked')
-            ->get()
-            ->keyBy('variant');
+            ->selectRaw('count(messages.unsubscribed_at) as unsubscribed');
 
-        $metric = $broadcast->abMetric();
-        $rate = fn (int $count, int $sent) => $sent > 0 ? round($count / $sent * 100, 1) : null;
+        if ($broadcast->hasGoal() && $broadcast->started_at) {
+            // The window runs from when the send started, the same moment for
+            // every version, so the comparison is fair and the SQL portable.
+            $from = $broadcast->started_at;
+            $until = $broadcast->started_at->copy()->addDays($broadcast->goal_window_days ?: 7);
+            $converted = DB::table('event_occurrences')
+                ->selectRaw('1')
+                ->whereColumn('event_occurrences.person_id', 'broadcast_recipients.person_id')
+                ->where('event_occurrences.event_id', $broadcast->goal_event_id)
+                ->whereBetween('event_occurrences.occurred_at', [$from, $until]);
+            $query->selectRaw(
+                "sum(case when broadcast_recipients.status = 'sent' and exists ({$converted->toSql()}) then 1 else 0 end) as converted",
+                $converted->getBindings()
+            );
+        } else {
+            $query->selectRaw('0 as converted');
+        }
 
-        $variants = $broadcast->variants->map(function (BroadcastVariant $variant) use ($rows, $rate, $broadcast) {
-            $row = $rows->get($variant->key);
-            $sent = (int) ($row->sent ?? 0);
-            $content = $broadcast->messageTemplate($variant->key);
+        return $query;
+    }
 
-            return [
-                'key' => $variant->key,
-                'weight' => $variant->weight,
-                'subject' => $content->subject,
-                'recipients' => (int) ($row->recipients ?? 0),
-                'sent' => $sent,
-                'skipped' => (int) ($row->skipped ?? 0),
-                'failed' => (int) ($row->failed ?? 0),
-                'delivered' => (int) ($row->delivered ?? 0),
-                'opened' => (int) ($row->opened ?? 0),
-                'clicked' => (int) ($row->clicked ?? 0),
-                'open_rate' => $rate((int) ($row->opened ?? 0), $sent),
-                'click_rate' => $rate((int) ($row->clicked ?? 0), $sent),
-            ];
-        })->values();
+    /** @return array<string, int|float|null> */
+    protected function outcomeNumbers(?object $row): array
+    {
+        $count = fn (string $key) => (int) ($row->{$key} ?? 0);
+        $sent = $count('sent');
+        $rate = fn (string $key) => $sent > 0 ? round($count($key) / $sent * 100, 1) : null;
 
         return [
-            'metric' => $metric,
-            'leading' => $this->leading($variants, $metric === 'clicked' ? 'click_rate' : 'open_rate'),
-            'variants' => $variants->all(),
-            'test_group' => $this->testGroup($broadcast),
+            'recipients' => $count('recipients'),
+            'sent' => $sent,
+            'skipped' => $count('skipped'),
+            'failed' => $count('failed'),
+            'delivered' => $count('delivered'),
+            'opened' => $count('opened'),
+            'clicked' => $count('clicked'),
+            'unsubscribed' => $count('unsubscribed'),
+            'converted' => $count('converted'),
+            'open_rate' => $rate('opened'),
+            'click_rate' => $rate('clicked'),
+            'unsubscribe_rate' => $rate('unsubscribed'),
+            'conversion_rate' => $rate('converted'),
+        ];
+    }
+
+    /** @return array<string, mixed>|null */
+    protected function goalDescription(Broadcast $broadcast): ?array
+    {
+        if (! $broadcast->hasGoal()) {
+            return null;
+        }
+
+        $days = $broadcast->goal_window_days ?: 7;
+
+        return [
+            'event' => $broadcast->goalEvent?->name,
+            'window_days' => $days,
+            'closes_at' => $broadcast->started_at?->copy()->addDays($days)->toIso8601String(),
         ];
     }
 
@@ -260,9 +379,55 @@ class BroadcastVariants
     }
 
     /**
+     * How sure we can be that the leader is really ahead of the runner-up: a
+     * two-proportion z-test on the chosen metric, as a two-sided confidence.
+     * "too_early" until every version has enough sends and something has
+     * happened; "clear" at 95% or more; "not_clear" below that.
+     *
+     * @param  Collection<int, array<string, mixed>>  $variants
+     * @return array{verdict: string, confidence: int|null}
+     */
+    protected function confidence(Collection $variants, string $metric): array
+    {
+        $countKey = $metric;
+        $tooEarly = ['verdict' => 'too_early', 'confidence' => null];
+
+        if ($variants->contains(fn (array $variant) => $variant['sent'] < self::MIN_SENDS_FOR_VERDICT)
+            || $variants->sum($countKey) === 0) {
+            return $tooEarly;
+        }
+
+        $sorted = $variants->sortByDesc(fn (array $variant) => $variant[$countKey] / $variant['sent'])->values();
+        [$top, $next] = [$sorted[0], $sorted[1]];
+        $p1 = $top[$countKey] / $top['sent'];
+        $p2 = $next[$countKey] / $next['sent'];
+        $pooled = ($top[$countKey] + $next[$countKey]) / ($top['sent'] + $next['sent']);
+        $error = sqrt($pooled * (1 - $pooled) * (1 / $top['sent'] + 1 / $next['sent']));
+
+        if ($error == 0.0) {
+            return ['verdict' => 'not_clear', 'confidence' => 0];
+        }
+
+        $z = abs($p1 - $p2) / $error;
+        $confidence = (int) floor((1 - 2 * (1 - $this->normalCdf($z))) * 100);
+
+        return ['verdict' => $confidence >= 95 ? 'clear' : 'not_clear', 'confidence' => max(0, $confidence)];
+    }
+
+    /** Standard normal CDF (Abramowitz and Stegun 7.1.26), accurate to ~1e-7. */
+    protected function normalCdf(float $z): float
+    {
+        $t = 1 / (1 + 0.2316419 * abs($z));
+        $density = exp(-$z * $z / 2) / sqrt(2 * M_PI);
+        $tail = $density * $t * (0.319381530 + $t * (-0.356563782 + $t * (1.781477937 + $t * (-1.821255978 + $t * 1.330274429))));
+
+        return $z >= 0 ? 1 - $tail : $tail;
+    }
+
+    /**
      * The version ahead on the chosen rate. No one leads until every version
-     * has sends and someone has actually opened or clicked; a tie at the top
-     * has no leader either.
+     * has sends and someone has actually opened, clicked or converted; a tie
+     * at the top has no leader either.
      *
      * @param  Collection<int, array<string, mixed>>  $variants
      */

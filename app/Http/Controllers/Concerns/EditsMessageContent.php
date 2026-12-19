@@ -209,7 +209,9 @@ trait EditsMessageContent
         $preheader = $this->renderer->render($template->preheader ?? '', $context);
         $html = $template->channel === 'email'
             ? $this->layouts->render($template, $body, $preheader, 'https://example.com/unsubscribe-preview')
-            : '<pre style="white-space:pre-wrap;font:16px/1.5 sans-serif">'.e($body).'</pre>';
+            : ($template->channel === 'push' && $subject !== ''
+                ? '<p style="margin:0 0 4px;font:600 16px/1.4 sans-serif">'.e($subject).'</p>'
+                : '').'<pre style="white-space:pre-wrap;font:16px/1.5 sans-serif;margin:0">'.e($body).'</pre>';
 
         return [
             'html' => $html,
