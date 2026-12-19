@@ -11,6 +11,7 @@ use TriggerEngage\Server\Mcp\Tools\Live\Concerns\ConfirmsLiveAction;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Services\BroadcastAudience;
 use TriggerEngage\Server\Services\BroadcastSender;
+use TriggerEngage\Server\Services\BroadcastVariants;
 
 class SendBroadcast extends Tool
 {
@@ -58,7 +59,7 @@ class SendBroadcast extends Tool
     protected function subject(array $arguments, Context $context): Model
     {
         return $this->findOwned(Broadcast::class, $arguments['broadcast_id'], $context, 'broadcast')
-            ->load('segment', 'channelConfiguration', 'subscriptionTopic', 'template');
+            ->load('segment', 'channelConfiguration', 'subscriptionTopic', 'template', 'variants');
     }
 
     protected function guard(Model $subject, Context $context): void
@@ -83,6 +84,10 @@ class SendBroadcast extends Tool
         return md5(json_encode([
             $subject->status,
             $subject->only('name', 'subject', 'body', 'preheader', 'settings', 'from_name', 'from_address', 'segment_id', 'channel_id', 'subscription_topic_id'),
+            // Versions live in their own rows, so editing one doesn't touch the
+            // broadcast's updated_at: they have to be in here themselves.
+            $subject->only('ab_metric', 'ab_test_percent', 'ab_winner_after_hours'),
+            $subject->variants->map->only('key', 'weight', 'subject', 'preheader', 'body')->values()->all(),
             $subject->updated_at?->getTimestamp(),
             $subject->segment->people()->count(),
         ]));
@@ -105,8 +110,43 @@ class SendBroadcast extends Tool
             'topic' => $subject->subscriptionTopic?->only('key', 'name'),
             'subject' => $context->redactor->text($content->subject),
             'message_start' => $context->redactor->text($excerpt).($cut ? '…' : ''),
+            'ab_test' => $this->abTest($subject, $context),
             'cannot_be_undone' => true,
             'url' => $context->url('broadcasts.edit', $subject),
+        ];
+    }
+
+    /**
+     * Who gets which version, and how many are held for the winner, so the
+     * person confirms the split as well as the message.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function abTest(Broadcast $broadcast, Context $context): ?array
+    {
+        if (! $broadcast->isAbTest()) {
+            return null;
+        }
+
+        $total = $broadcast->segment->people()->count();
+        $weights = max(1, $broadcast->variants->sum('weight'));
+        $testing = app(BroadcastVariants::class)->testGroupSize($broadcast, $total);
+
+        return [
+            'versions' => $broadcast->variants->map(fn ($variant) => [
+                'key' => $variant->key,
+                'share_percent' => round($variant->weight / $weights * 100, 1),
+                'subject' => $context->redactor->text((string) $broadcast->messageTemplate($variant->key)->subject),
+            ])->values()->all(),
+            'leader_by' => $broadcast->abMetric(),
+            'test_group_percent' => $broadcast->ab_test_percent,
+            'tested_now' => $testing,
+            'held_for_winner' => $total - $testing,
+            'winner' => match (true) {
+                ! $broadcast->ab_test_percent => 'No test group: every version goes to its full share now.',
+                (bool) $broadcast->ab_winner_after_hours => "The leading version goes to the held people {$broadcast->ab_winner_after_hours} hours after sending. If no version leads then, a person picks on the delivery report.",
+                default => 'A person picks the version the held people get, on the delivery report.',
+            },
         ];
     }
 

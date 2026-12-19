@@ -163,7 +163,9 @@ the broadcast started and the test group has finished. If no version is ahead at
 choice is left to you.
 
 The MCP `get_broadcast` tool returns the held count under `counts.held` and the test group's
-state under `ab_test.test_group`.
+state under `ab_test.test_group`. The MCP draft tools (`create_broadcast_draft`,
+`update_broadcast_draft`) set versions, the test group and the automatic winner through their
+`ab_test` argument; see [MCP](./mcp.md).
 
 ## Next
 

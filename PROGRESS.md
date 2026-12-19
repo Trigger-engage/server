@@ -599,7 +599,7 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 - A draft broadcast can test 2–4 versions (`broadcast_variants`). Version A is the broadcast's own content and its row holds only a weight. B–D hold the subject, preheader and body they change, and blanks fall back to A's. Layout, brand, sender and audience are shared.
 - `BroadcastSender::send()` assigns versions with `Services\BroadcastVariants::assign()`: exact shares by largest remainder, people ordered by `crc32(person id | broadcast id)`. The version is stored on `broadcast_recipients.variant`, so a retry resends the same one. Liquid sees `{{ broadcast.variant }}`.
 - The composer has an A/B test panel (weights, version picker, leader by open or click rate, `broadcasts.ab_metric`). The delivery report shows sent, delivered, opened and clicked per version from the message tracking columns, plus a Version column. MCP `get_broadcast` returns `ab_test`.
-- Holding part of the audience back and sending the winner to the rest: see the next section. MCP draft tools can't set versions yet.
+- Holding part of the audience back and sending the winner to the rest: see the next section. MCP draft tools: see the section after it.
 - Needs `php artisan migrate`. 6 feature tests (`BroadcastAbTestTest`).
 
 ## A/B test groups and the winner send (v0.2.0)
@@ -610,3 +610,12 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 - A/B results leave out `winner_send` rows, so they stay the test group's numbers.
 - Optional automatic winner: `ab_winner_after_hours` (1–168). `engage:tick` calls `BroadcastSender::sendDueWinners()`, which sends the leader once the wait is over and the test group is done. With no leader it sends nothing and stamps `ab_winner_auto_skipped_at`, and the report hands the choice back to a person.
 - Needs `php artisan migrate`. 6 more feature tests in `BroadcastAbTestTest` (12 in all).
+
+## A/B tests through the MCP draft tools (v0.2.0)
+
+- `create_broadcast_draft` and `update_broadcast_draft` take `ab_test`: `versions` (2–4, A first and weight only), `leader_by`, `test_group_percent`, `send_winner_after_hours`. Shared in `Mcp/Tools/Drafts/Concerns/DraftsAbTests`, stored with `BroadcastVariants::sync()` like the composer.
+- On update, keys left out keep their values; `ab_test: null` turns the test off. Each version's Liquid is checked through `checkedContent()` before anything saves, and content plus test are written in one transaction, so a bad version changes nothing.
+- Both return `ab_test` with each version's share, subject and changed fields, plus `tested_now` / `held_for_winner` from `BroadcastVariants::testGroupSize()` (now also used by `split()`).
+- `send_broadcast`'s preview shows the split and how the winner is picked. Its fingerprint now covers the version rows and test settings, since editing a version doesn't touch `broadcasts.updated_at`.
+- No live tool sends the winner yet; that stays on the delivery report and `engage:tick`.
+- 4 feature tests (`McpBroadcastAbTestTest`).

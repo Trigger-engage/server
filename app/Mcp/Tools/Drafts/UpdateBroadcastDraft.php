@@ -8,13 +8,15 @@ use TriggerEngage\Server\Mcp\Context;
 use TriggerEngage\Server\Mcp\Support\Audit;
 use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Mcp\ToolError;
+use Illuminate\Support\Facades\DB;
+use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsAbTests;
 use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsContent;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Services\BroadcastAudience;
 
 class UpdateBroadcastDraft extends Tool
 {
-    use DraftsContent;
+    use DraftsAbTests, DraftsContent;
 
     public function __construct(EmailLayoutRenderer $layouts, TemplateRenderer $renderer, protected BroadcastAudience $audience)
     {
@@ -34,14 +36,15 @@ class UpdateBroadcastDraft extends Tool
 
     public function description(): string
     {
-        return 'Change a draft broadcast\'s name or content (subject, body, preheader, sender, delivery settings, topic). '
+        return 'Change a draft broadcast\'s name or content (subject, body, preheader, sender, delivery settings, topic) '
+            .'or its A/B test (ab_test: versions, test group, automatic winner). '
             .'Name only the fields that change. Only drafts can be edited: once a person sends one it is history. The '
             .'audience and channel stay as created, as in the dashboard\'s composer.';
     }
 
     public function properties(): array
     {
-        return ['broadcast_id' => ['type' => 'integer'], ...$this->contentProperties(creating: false)];
+        return ['broadcast_id' => ['type' => 'integer'], ...$this->contentProperties(creating: false), ...$this->abTestProperty()];
     }
 
     public function required(): array
@@ -51,7 +54,7 @@ class UpdateBroadcastDraft extends Tool
 
     public function rules(): array
     {
-        return ['broadcast_id' => ['required', 'integer'], ...$this->contentRulesFor(creating: false)];
+        return ['broadcast_id' => ['required', 'integer'], ...$this->contentRulesFor(creating: false), ...$this->abTestRules()];
     }
 
     public function annotations(): array
@@ -70,14 +73,22 @@ class UpdateBroadcastDraft extends Tool
 
         $content = [
             ...$broadcast->only('name', 'subject', 'body', 'layout', 'preheader', 'from_name', 'from_address', 'settings'),
-            ...collect($arguments)->except(['broadcast_id', 'subscription_topic'])->all(),
+            ...collect($arguments)->except(['broadcast_id', 'subscription_topic', 'ab_test'])->all(),
             'channel' => $broadcast->channel,
         ];
 
-        $broadcast->update([
-            ...$this->checkedContent($content, $context),
-            'subscription_topic_id' => $this->topicId($arguments, $context, $broadcast->subscription_topic_id),
-        ]);
+        // Everything is checked before anything is saved, so a version with
+        // broken Liquid doesn't leave the content changed and the test not.
+        $checked = $this->checkedContent($content, $context);
+        $topicId = $this->topicId($arguments, $context, $broadcast->subscription_topic_id);
+        $abTest = $this->plannedAbTest($arguments, $content, $broadcast->load('variants'), $context);
+
+        DB::transaction(function () use ($broadcast, $checked, $topicId, $abTest): void {
+            $broadcast->update([...$checked, 'subscription_topic_id' => $topicId]);
+            if ($abTest !== null) {
+                $this->applyAbTest($broadcast, $abTest);
+            }
+        });
 
         $fields = array_keys(collect($arguments)->except('broadcast_id')->all());
         Audit::record($context, 'broadcast.updated', $broadcast, "Edited broadcast draft \"{$broadcast->name}\": ".implode(', ', $fields).'.', ['fields' => $fields]);
@@ -87,6 +98,7 @@ class UpdateBroadcastDraft extends Tool
             'changed' => $fields,
             'empty_in_preview' => $this->previewWarnings($content, $context),
             'audience_estimate' => $this->audience->estimate($broadcast->load('segment', 'channelConfiguration', 'subscriptionTopic')),
+            'ab_test' => $this->abTestSummary($broadcast, $context),
             'url' => $context->url('broadcasts.edit', $broadcast),
         ];
     }

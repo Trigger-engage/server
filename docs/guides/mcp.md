@@ -102,9 +102,29 @@ and Claude Desktop ask before each call.
 | `duplicate_template` | Copies a template under a new name | The way to change a live template: edit the copy, point a journey draft at it |
 | `create_segment` | A rule or manual segment, filled straight away | Filled **without** `segment_entered` events, so no journey starts |
 | `update_segment` | Renames a segment or replaces its rules (filled quietly again) | New rules are **refused** for a segment a live journey uses, or that other segments' rules include |
-| `create_broadcast_draft` / `update_broadcast_draft` | A campaign to a segment, content copied from a template, with its audience estimate | Stays a draft; only drafts can be edited; a person presses Send |
+| `create_broadcast_draft` / `update_broadcast_draft` | A campaign to a segment, content copied from a template, with its audience estimate. `ab_test` sets up an [A/B test](./ab-testing.md#broadcasts): versions, leader metric, test group and automatic winner | Stays a draft; only drafts can be edited; a person presses Send |
 | `create_automation_draft` / `update_automation_draft` / `discard_automation_draft` | A journey as the editor's own step list, built and checked by the editor's own builder | Saved beside the live version, which keeps running; a person publishes it from the editor |
 | `send_test` | Emails a template or broadcast draft, filled in for a real person or the sample, with "[Test]" in the subject | Only to the caller's own address, which the host sets; no message is logged |
+
+**A/B tests on broadcast drafts.** Both broadcast draft tools take `ab_test`, the same settings as
+the composer's A/B panel:
+
+```json
+{
+  "versions": [{ "weight": 50 }, { "weight": 50, "subject": "Five minutes for yourself this week" }],
+  "leader_by": "opened",
+  "test_group_percent": 20,
+  "send_winner_after_hours": 4
+}
+```
+
+`versions[0]` is version A, the broadcast's own content, so it takes only a weight; change A with
+the top-level `subject`, `preheader` and `body`. B–D set what they test, and a field they leave out
+sends A's. Each version's Liquid is checked like the composer checks it, and a bad version is named
+in the error; nothing in the call is saved. `send_winner_after_hours` needs a test group. On
+`update_broadcast_draft` a key left out keeps its current value, so `{"test_group_percent": 10}`
+changes only the test group, and `"ab_test": null` turns the test off. Both tools return the test
+as it now stands, with how many people test the versions now and how many are held for the winner.
 
 **Journey drafts in the editor.** A journey with a draft opens on the draft's steps under an
 "Unpublished draft" banner that says who saved it. **Publish draft** makes it live as a new version
@@ -135,7 +155,7 @@ after they say yes. Clients see the tools marked destructive, so they ask before
 |---|---|---|
 | `publish_automation` | What goes live, what it replaces, people mid-journey (they stay on their version), trigger events in the last 7 days | Publishes the draft as a new version (re-checked against the editor's builder first), or resumes a paused journey that has no draft |
 | `pause_automation` | People mid-journey (they carry on), trigger events in the last 7 days | Stops new runs |
-| `send_broadcast` | Who receives it and who is skipped and why, the channel, sender, subject and the start of the message | Sends the draft to its segment; refused if nobody could receive it |
+| `send_broadcast` | Who receives it and who is skipped and why, the channel, sender, subject and the start of the message; under an A/B test, each version's share and subject, how many are tested now and held for the winner, and how the winner is picked | Sends the draft to its segment; refused if nobody could receive it. Changing a version voids the confirmation |
 | `retry_broadcast_failures` | How many failed and why | Sends again to the people it failed for (not the skipped) |
 
 Broadcast sends are dispatched after the response goes out, so a large audience on a sync queue doesn't

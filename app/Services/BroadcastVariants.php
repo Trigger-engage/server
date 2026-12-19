@@ -137,13 +137,27 @@ class BroadcastVariants
         $ordered = $personIds
             ->sortBy(fn (int $id) => sprintf('%010u|%010d', crc32($id.'|test-group:'.$broadcast->id), $id))
             ->values();
-        $total = $ordered->count();
-        $size = min($total, max($variants->count(), (int) round($total * $percent / 100)));
+        $size = $this->testGroupSize($broadcast, $ordered->count());
 
         return [
             $this->assign($broadcast, $ordered->take($size)->values(), $variants),
             $ordered->slice($size)->values()->all(),
         ];
+    }
+
+    /**
+     * How many of an audience of $total get a version when the broadcast
+     * sends: everyone without a test group, otherwise the group's share, never
+     * fewer than one per version where the audience allows.
+     */
+    public function testGroupSize(Broadcast $broadcast, int $total): int
+    {
+        $versions = $broadcast->variants->count();
+        if ($versions < 2 || ! $broadcast->ab_test_percent) {
+            return $total;
+        }
+
+        return min($total, max($versions, (int) round($total * $broadcast->ab_test_percent / 100)));
     }
 
     /**
