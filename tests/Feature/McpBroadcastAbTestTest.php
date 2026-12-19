@@ -142,4 +142,77 @@ class McpBroadcastAbTestTest extends TestCase
         $this->assertSame(2, $sent['recipients_queued']);
         $this->assertSame(8, Broadcast::find($id)->recipients()->where('status', 'held')->count());
     }
+
+    /** A sent test: 2 in the test group (one per version), 8 held. */
+    protected function sentTest(): Broadcast
+    {
+        $id = $this->draft(['versions' => [['weight' => 50], ['weight' => 50, 'subject' => 'Subject B']], 'leader_by' => 'opened', 'test_group_percent' => 20])['broadcast']['id'];
+        $preview = $this->tool($this->key, 'send_broadcast', ['broadcast_id' => $id]);
+        $this->tool($this->key, 'send_broadcast', ['broadcast_id' => $id, 'confirmation' => $preview['confirmation']]);
+
+        return Broadcast::find($id);
+    }
+
+    protected function open(Broadcast $broadcast, string $key): void
+    {
+        $broadcast->recipients()->with('message')->where('variant', $key)->get()
+            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now()]));
+    }
+
+    public function test_the_winner_goes_to_the_held_people_on_the_second_call(): void
+    {
+        $broadcast = $this->sentTest();
+        $this->open($broadcast, 'B');
+        Mail::assertSent(\TriggerEngage\Server\Mail\TemplatedMail::class, 2);
+
+        $preview = $this->tool($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id]);
+        $this->assertFalse($preview['done']);
+        $this->assertSame(8, $preview['preview']['people_waiting']);
+        $this->assertSame('B', $preview['preview']['version']);
+        $this->assertTrue($preview['preview']['is_leader']);
+        $this->assertSame('Subject B', $preview['preview']['subject']);
+        $this->assertSame(100, (int) $preview['preview']['test_results'][1]['open_rate']);
+        $this->assertTrue($preview['preview']['cannot_be_undone']);
+        $this->assertSame(8, $broadcast->recipients()->where('status', 'held')->count(), 'A preview sends nothing.');
+
+        $sent = $this->tool($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id, 'confirmation' => $preview['confirmation']]);
+        $this->assertTrue($sent['done']);
+        $this->assertSame(8, $sent['recipients_queued']);
+        $this->assertSame('B', $broadcast->fresh()->ab_winner);
+        $this->assertSame(8, $broadcast->recipients()->where('winner_send', true)->where('variant', 'B')->count());
+        $this->assertDatabaseHas('engage_audit_events', ['action' => 'send_broadcast_winner', 'subject_id' => $broadcast->id]);
+
+        $this->assertStringContainsString('already went', $this->toolError($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id, 'confirmation' => $preview['confirmation']]));
+    }
+
+    public function test_with_no_leader_a_version_must_be_named_and_a_new_leader_voids_the_confirmation(): void
+    {
+        $broadcast = $this->sentTest();
+
+        $this->assertStringContainsString('No version is ahead', $this->toolError($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id]));
+        $this->assertStringContainsString('no version C', $this->toolError($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id, 'version' => 'C']));
+
+        $this->open($broadcast, 'A');
+        $preview = $this->tool($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id]);
+        $this->assertSame('A', $preview['preview']['version']);
+
+        // B pulls level: no leader now, so the confirmation for "the leader" can't send A.
+        $this->open($broadcast, 'B');
+        $this->assertStringContainsString('No version is ahead', $this->toolError($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id, 'confirmation' => $preview['confirmation']]));
+
+        // Naming a version works without a leader, and it needn't be the leader.
+        $named = $this->tool($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id, 'version' => 'B']);
+        $this->assertFalse($named['preview']['is_leader']);
+        $this->tool($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id, 'version' => 'B', 'confirmation' => $named['confirmation']]);
+        $this->assertSame('B', $broadcast->fresh()->ab_winner);
+    }
+
+    public function test_a_broadcast_without_a_test_group_has_no_winner_to_send(): void
+    {
+        $id = $this->draft(['versions' => [['weight' => 50], ['weight' => 50, 'subject' => 'Subject B']]])['broadcast']['id'];
+        $this->assertStringContainsString('no A/B test group', $this->toolError($this->key, 'send_broadcast_winner', ['broadcast_id' => $id]));
+
+        $draft = $this->draft(['versions' => [['weight' => 50], ['weight' => 50]], 'test_group_percent' => 20])['broadcast']['id'];
+        $this->assertStringContainsString('still a draft', $this->toolError($this->key, 'send_broadcast_winner', ['broadcast_id' => $draft]));
+    }
 }

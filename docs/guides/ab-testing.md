@@ -165,7 +165,8 @@ choice is left to you.
 The MCP `get_broadcast` tool returns the held count under `counts.held` and the test group's
 state under `ab_test.test_group`. The MCP draft tools (`create_broadcast_draft`,
 `update_broadcast_draft`) set versions, the test group and the automatic winner through their
-`ab_test` argument; see [MCP](./mcp.md).
+`ab_test` argument, and the live tool `send_broadcast_winner` sends the winner to the held people
+after a preview and a confirmation; see [MCP](./mcp.md).
 
 ## Next
 

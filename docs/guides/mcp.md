@@ -156,6 +156,7 @@ after they say yes. Clients see the tools marked destructive, so they ask before
 | `publish_automation` | What goes live, what it replaces, people mid-journey (they stay on their version), trigger events in the last 7 days | Publishes the draft as a new version (re-checked against the editor's builder first), or resumes a paused journey that has no draft |
 | `pause_automation` | People mid-journey (they carry on), trigger events in the last 7 days | Stops new runs |
 | `send_broadcast` | Who receives it and who is skipped and why, the channel, sender, subject and the start of the message; under an A/B test, each version's share and subject, how many are tested now and held for the winner, and how the winner is picked | Sends the draft to its segment; refused if nobody could receive it. Changing a version voids the confirmation |
+| `send_broadcast_winner` | How many are waiting for the winner, each version's test results, the version going out (the leader unless `version` names another) with its subject and the start of its message | Sends that version to everyone the A/B test group held back, as the delivery report's button does; once only. Refused with no leader and no `version`. A new leader voids a confirmation given for "the leader" |
 | `retry_broadcast_failures` | How many failed and why | Sends again to the people it failed for (not the skipped) |
 
 Broadcast sends are dispatched after the response goes out, so a large audience on a sync queue doesn't

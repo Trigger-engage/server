@@ -617,5 +617,5 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 - On update, keys left out keep their values; `ab_test: null` turns the test off. Each version's Liquid is checked through `checkedContent()` before anything saves, and content plus test are written in one transaction, so a bad version changes nothing.
 - Both return `ab_test` with each version's share, subject and changed fields, plus `tested_now` / `held_for_winner` from `BroadcastVariants::testGroupSize()` (now also used by `split()`).
 - `send_broadcast`'s preview shows the split and how the winner is picked. Its fingerprint now covers the version rows and test settings, since editing a version doesn't touch `broadcasts.updated_at`.
-- No live tool sends the winner yet; that stays on the delivery report and `engage:tick`.
-- 4 feature tests (`McpBroadcastAbTestTest`).
+- Live tool `send_broadcast_winner` (broadcast_id, optional version): preview of who's waiting, each version's test results and the chosen version's content, then `BroadcastSender::sendWinner()` on the confirmed call. Defaults to the leader and refuses when there is none unless a version is named. The fingerprint includes the chosen version, so a leader change after the preview voids a "send the leader" confirmation.
+- 7 feature tests (`McpBroadcastAbTestTest`).
