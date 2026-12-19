@@ -9,7 +9,10 @@ class BroadcastRecipient extends Model
 {
     protected $guarded = [];
 
-    protected $casts = ['sent_at' => 'datetime'];
+    /** Held back under an A/B test group until a winner is sent to them. */
+    public const STATUS_HELD = 'held';
+
+    protected $casts = ['sent_at' => 'datetime', 'winner_send' => 'boolean'];
 
     public function broadcast(): BelongsTo
     {

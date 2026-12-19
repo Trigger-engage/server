@@ -14,6 +14,7 @@ use TriggerEngage\Server\Http\Controllers\Concerns\EditsMessageContent;
 use TriggerEngage\Server\Http\Controllers\Controller;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
+use TriggerEngage\Server\Models\BroadcastVariant;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Template;
 use TriggerEngage\Server\Services\BroadcastAudience;
@@ -51,6 +52,7 @@ class BroadcastController extends Controller
                 'recipients', 'variants', 'recipients as sent_count' => fn ($query) => $query->where('status', 'sent'),
                 'recipients as skipped_count' => fn ($query) => $query->where('status', 'skipped'),
                 'recipients as failed_count' => fn ($query) => $query->where('status', 'failed'),
+                'recipients as held_count' => fn ($query) => $query->where('status', 'held'),
             ])->latest()->get()->map(fn (Broadcast $broadcast) => [
                 ...$broadcast->toArray(),
                 // Drafts get a pre-send audience estimate so the send confirmation
@@ -105,6 +107,8 @@ class BroadcastController extends Controller
                 'delivery_channel' => $broadcast->channelConfiguration?->only('id', 'name', 'driver'),
                 'audience' => $broadcast->isEditable() ? $this->audiencePreview($broadcast) : null,
                 'ab_metric' => $broadcast->abMetric(),
+                'ab_test_percent' => $broadcast->ab_test_percent,
+                'ab_winner_after_hours' => $broadcast->ab_winner_after_hours,
                 'variants' => $broadcast->variants->map(fn ($variant) => $variant->only('key', 'weight', 'subject', 'preheader', 'body'))->values(),
             ],
             'preview' => $this->renderPreview($broadcast->messageTemplate()),
@@ -131,10 +135,17 @@ class BroadcastController extends Controller
             'variants.*.preheader' => ['nullable', 'string', 'max:255'],
             'variants.*.body' => ['nullable', 'string', 'max:200000'],
             'ab_metric' => ['nullable', Rule::in(BroadcastVariants::METRICS)],
+            // Test on this share of the audience first and hold the rest for
+            // the winner. Blank sends every version to its full share now.
+            'ab_test_percent' => ['nullable', 'integer', 'min:1', 'max:99'],
+            // Send the leader to the rest this many hours after sending (a week at most).
+            'ab_winner_after_hours' => ['nullable', 'integer', 'min:1', 'max:168'],
         ]);
         $variants = $data['variants'] ?? null;
         $metric = $data['ab_metric'] ?? null;
-        unset($data['variants'], $data['ab_metric']);
+        $testPercent = isset($data['ab_test_percent']) ? (int) $data['ab_test_percent'] : null;
+        $winnerAfterHours = isset($data['ab_winner_after_hours']) ? (int) $data['ab_winner_after_hours'] : null;
+        unset($data['variants'], $data['ab_metric'], $data['ab_test_percent'], $data['ab_winner_after_hours']);
         $data['channel'] = $broadcast->channel;
         $this->validateLiquid($data);
         foreach (array_slice($variants ?? [], 1, null, true) as $index => $variant) {
@@ -143,12 +154,14 @@ class BroadcastController extends Controller
 
         $broadcast->update($this->normalizedContent($data, $workspace));
         if ($variants !== null) {
-            app(BroadcastVariants::class)->sync($broadcast, $variants, $metric);
+            app(BroadcastVariants::class)->sync($broadcast, $variants, $metric, $testPercent, $winnerAfterHours);
         }
 
-        return back()->with('success', count($variants ?? []) >= 2
-            ? 'Broadcast saved. Each version will go to its share of the audience.'
-            : 'Broadcast saved. It will send with this content.');
+        return back()->with('success', match (true) {
+            count($variants ?? []) < 2 => 'Broadcast saved. It will send with this content.',
+            $testPercent !== null => "Broadcast saved. {$testPercent}% of the audience will test the versions first.",
+            default => 'Broadcast saved. Each version will go to its share of the audience.',
+        });
     }
 
     public function send(Request $request, Broadcast $broadcast, BroadcastSender $sender): RedirectResponse
@@ -199,6 +212,7 @@ class BroadcastController extends Controller
                 'skipped' => (int) ($counts['skipped'] ?? 0),
                 'failed' => (int) ($counts['failed'] ?? 0),
                 'pending' => (int) (($counts['queued'] ?? 0) + ($counts['sending'] ?? 0)),
+                'held' => (int) ($counts['held'] ?? 0),
                 'total' => (int) $counts->sum(),
             ],
             'abTest' => app(BroadcastVariants::class)->results($broadcast),
@@ -218,8 +232,8 @@ class BroadcastController extends Controller
                 ]),
             'recipients' => $broadcast->recipients()
                 ->with('person:id,external_id,email,phone')
-                ->when(in_array($status, ['sent', 'skipped', 'failed'], true), fn ($query) => $query->where('status', $status))
-                ->orderByRaw("case status when 'failed' then 0 when 'skipped' then 1 else 2 end")
+                ->when(in_array($status, ['sent', 'skipped', 'failed', 'held'], true), fn ($query) => $query->where('status', $status))
+                ->orderByRaw("case status when 'failed' then 0 when 'skipped' then 1 when 'held' then 3 else 2 end")
                 ->orderBy('id')
                 ->paginate(50)->withQueryString()
                 ->through(fn (BroadcastRecipient $recipient) => [
@@ -244,6 +258,21 @@ class BroadcastController extends Controller
         $count = $sender->retryFailed($broadcast);
 
         return back()->with('success', "Retrying {$count} failed ".str('recipient')->plural($count).'.');
+    }
+
+    /**
+     * Send one version to everyone the A/B test group held back. By default
+     * the report offers the leader, but any version can be chosen.
+     */
+    public function sendWinner(Request $request, Broadcast $broadcast, BroadcastSender $sender): RedirectResponse
+    {
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($broadcast->workspace_id === $workspace->id, 404);
+        $data = $request->validate(['variant' => ['required', 'string', Rule::in(BroadcastVariant::KEYS)]]);
+
+        $count = $sender->sendWinner($broadcast, $data['variant']);
+
+        return back()->with('success', "Sending version {$data['variant']} to the other {$count} ".str('person')->plural($count).'.');
     }
 
     /**

@@ -21,6 +21,8 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
         subscription_topic_id: broadcast.subscription_topic_id ?? null,
         variants: (broadcast.variants ?? []).map(({ weight, subject, preheader, body }) => ({ weight, subject, preheader, body })),
         ab_metric: broadcast.ab_metric ?? (broadcast.channel === 'email' ? 'opened' : 'clicked'),
+        ab_test_percent: broadcast.ab_test_percent ?? null,
+        ab_winner_after_hours: broadcast.ab_winner_after_hours ?? null,
     });
 
     // Which version the composer is showing. 0 is version A, the broadcast's
@@ -46,7 +48,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
     };
 
     const sendNow = () => {
-        if (!window.confirm(sendConfirmText({ ...broadcast, name: form.data.name, variants }, 'Save your edits and send'))) return;
+        if (!window.confirm(sendConfirmText({ ...broadcast, name: form.data.name, variants, ab_test_percent: form.data.ab_test_percent }, 'Save your edits and send'))) return;
         form.put(engagePath(`broadcasts/${broadcast.id}`), {
             preserveScroll: true,
             onSuccess: () => router.post(engagePath(`broadcasts/${broadcast.id}/send`)),
@@ -86,7 +88,9 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
                 disabled={!editable}
                 leading={<>{audience}<AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} active={active} setActive={setActive} editable={editable} errors={form.errors}
                     onChange={(next) => { form.setData('variants', next); if (active >= next.length) setActive(Math.max(0, next.length - 1)); }}
-                    onMetricChange={(value) => form.setData('ab_metric', value)} /></>}
+                    onMetricChange={(value) => form.setData('ab_metric', value)}
+                    testPercent={form.data.ab_test_percent} winnerAfterHours={form.data.ab_winner_after_hours} audienceTotal={broadcast.audience?.total ?? null}
+                    onTestGroupChange={(percent, hours) => form.setData({ ...form.data, ab_test_percent: percent, ab_winner_after_hours: hours })} /></>}
                 footer={({ previewError }) => editable ? <>
                     <FieldError message={form.errors.broadcast || Object.values(form.errors)[0] || previewError} />
                     <div className="flex flex-wrap justify-end gap-3">
@@ -101,7 +105,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
 
 const KEYS = ['A', 'B', 'C', 'D'];
 
-function AbTestPanel({ channel, variants, metric, active, setActive, editable, errors, onChange, onMetricChange }) {
+function AbTestPanel({ channel, variants, metric, active, setActive, editable, errors, onChange, onMetricChange, testPercent, winnerAfterHours, audienceTotal, onTestGroupChange }) {
     const testing = variants.length >= 2;
     const total = variants.reduce((sum, variant) => sum + (Number(variant.weight) || 0), 0) || 1;
     const share = (variant) => Math.round(((Number(variant.weight) || 0) / total) * 100);
@@ -140,8 +144,56 @@ function AbTestPanel({ channel, variants, metric, active, setActive, editable, e
             </div>)}
         </div>
         {editable && variants.length < 4 && <button type="button" className={`${secondaryButtonClass} mt-4`} onClick={add}>Add version {KEYS[variants.length]}</button>}
-        <FieldError message={variantError} />
+        <TestGroupSettings channel={channel} versions={variants.length} percent={testPercent} hours={winnerAfterHours} audienceTotal={audienceTotal} editable={editable} onChange={onTestGroupChange} />
+        <FieldError message={variantError || errors.ab_test_percent || errors.ab_winner_after_hours} />
     </section>;
+}
+
+// Test on a slice first, then send the winner to everyone else. The split
+// mirrors BroadcastVariants::split(): at least one person per version, and
+// a group that would cover everyone holds no one back.
+// inputClass is full width; these sit inline with their labels.
+const inlineInputClass = inputClass.replace('w-full', 'w-20');
+
+function TestGroupSettings({ channel, versions, percent, hours, audienceTotal, editable, onChange }) {
+    const on = percent !== null && percent !== undefined;
+    const testing = on ? Math.min(audienceTotal ?? 0, Math.max(versions, Math.round(((audienceTotal ?? 0) * Number(percent || 0)) / 100))) : 0;
+    const waiting = Math.max(0, (audienceTotal ?? 0) - testing);
+    const people = (n) => `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`;
+    const auto = hours !== null && hours !== undefined;
+
+    let summary = 'Everyone else waits for the winner.';
+    if (audienceTotal) {
+        summary = waiting > 0
+            ? `${people(testing)} test the versions now. The other ${people(waiting)} wait for the winner.`
+            : `That covers the whole audience of ${people(audienceTotal)}, so no one waits. Lower it to hold people back.`;
+    }
+
+    return <div className="mt-5 border-t border-white/10 pt-4">
+        <label className="flex items-start gap-3">
+            <input type="checkbox" className="mt-1 accent-emerald-400" disabled={!editable} checked={on} onChange={(e) => onChange(e.target.checked ? 20 : null, null)} />
+            <span>
+                <span className="text-sm font-medium text-slate-100">Test on part of the audience first</span>
+                <span className="mt-0.5 block text-xs leading-5 text-slate-500">Send the versions to a slice of this audience. When you can see which one people {channel === 'email' ? 'open' : 'tap'}, send it to everyone else.</span>
+            </span>
+        </label>
+        {on && <div className="ml-7 mt-3 space-y-3">
+            <label className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                Test group
+                <span className="flex items-center gap-1"><input type="number" min="1" max="99" aria-label="Test group, percent of the audience" disabled={!editable} className={`${inlineInputClass} mt-0`} value={percent} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value), hours)} />%</span>
+                <span>{summary}</span>
+            </label>
+            <label className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <input type="checkbox" className="accent-emerald-400" disabled={!editable} checked={auto} onChange={(e) => onChange(percent, e.target.checked ? 4 : null)} />
+                Send the leader automatically after
+                <input type="number" min="1" max="168" aria-label="Hours to wait before sending the leader" disabled={!editable || !auto} className={`${inlineInputClass} mt-0`} value={auto ? hours : 4} onChange={(e) => onChange(percent, e.target.value === '' ? '' : Number(e.target.value))} />
+                hours
+            </label>
+            <p className="text-[11px] leading-5 text-slate-500">{auto
+                ? 'If no version is ahead by then, nothing goes out on its own. You pick the winner on the delivery report.'
+                : 'You pick the winner on the delivery report, whenever you are ready.'}</p>
+        </div>}
+    </div>;
 }
 
 function Detail({ label, value }) {

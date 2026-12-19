@@ -76,3 +76,4 @@ Route::get('/broadcasts/{broadcast}/edit', [BroadcastController::class, 'edit'])
 Route::put('/broadcasts/{broadcast}', [BroadcastController::class, 'update'])->name('broadcasts.update');
 Route::post('/broadcasts/{broadcast}/send', [BroadcastController::class, 'send'])->name('broadcasts.send');
 Route::post('/broadcasts/{broadcast}/retry-failed', [BroadcastController::class, 'retryFailed'])->name('broadcasts.retry');
+Route::post('/broadcasts/{broadcast}/send-winner', [BroadcastController::class, 'sendWinner'])->name('broadcasts.send-winner');

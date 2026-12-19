@@ -9,8 +9,13 @@ export function sendConfirmText(broadcast, verb = 'Send') {
     const audience = broadcast.audience;
     const segmentName = broadcast.segment?.name ?? 'selected';
     const versions = broadcast.variants?.length ?? broadcast.variants_count ?? 0;
-    const finality = (versions >= 2 ? `It goes out as ${versions} versions, each to its share of the audience. ` : '')
-        + "Sending starts immediately and can't be undone.";
+    let split = '';
+    if (versions >= 2) {
+        split = broadcast.ab_test_percent
+            ? `${versions} versions go to a ${broadcast.ab_test_percent}% test group first. Everyone else waits for the winner. `
+            : `It goes out as ${versions} versions, each to its share of the audience. `;
+    }
+    const finality = split + "Sending starts immediately and can't be undone.";
 
     if (!audience) {
         return `${verb} “${broadcast.name}” to the current ${segmentName} audience? ${finality}`;

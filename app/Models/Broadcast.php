@@ -10,7 +10,15 @@ class Broadcast extends Model
 {
     protected $guarded = [];
 
-    protected $casts = ['settings' => 'array', 'started_at' => 'datetime', 'completed_at' => 'datetime'];
+    protected $casts = [
+        'settings' => 'array',
+        'started_at' => 'datetime',
+        'completed_at' => 'datetime',
+        'ab_test_percent' => 'integer',
+        'ab_winner_after_hours' => 'integer',
+        'ab_winner_sent_at' => 'datetime',
+        'ab_winner_auto_skipped_at' => 'datetime',
+    ];
 
     /**
      * A broadcast can only be composed while it is still a draft; once it starts

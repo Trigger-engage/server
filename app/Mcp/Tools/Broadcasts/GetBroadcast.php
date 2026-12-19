@@ -29,7 +29,8 @@ class GetBroadcast extends Tool
         return 'One broadcast\'s delivery report: its content, audience, outcome counts (sent, skipped, failed, still '
             .'pending), every distinct skip or failure reason with how many people it hit, and a sample of the people '
             .'who were skipped or failed. A draft shows its pre-send audience estimate instead. Under an A/B test, '
-            .'ab_test lists each version with its sends, opens, clicks and rates, and which version leads.';
+            .'ab_test lists each version with its sends, opens, clicks and rates, and which version leads; with a test '
+            .'group, ab_test.test_group says how many are held for the winner and which version went to them.';
     }
 
     public function properties(): array
@@ -81,6 +82,8 @@ class GetBroadcast extends Tool
                 'skipped' => (int) ($counts['skipped'] ?? 0),
                 'failed' => (int) ($counts['failed'] ?? 0),
                 'pending' => (int) (($counts['queued'] ?? 0) + ($counts['sending'] ?? 0)),
+                // Held back by an A/B test group, waiting for the winner.
+                'held' => (int) ($counts['held'] ?? 0),
                 'total' => (int) $counts->sum(),
             ],
             'ab_test' => $this->abTest($broadcast, $context),

@@ -599,6 +599,14 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 - A draft broadcast can test 2–4 versions (`broadcast_variants`). Version A is the broadcast's own content and its row holds only a weight. B–D hold the subject, preheader and body they change, and blanks fall back to A's. Layout, brand, sender and audience are shared.
 - `BroadcastSender::send()` assigns versions with `Services\BroadcastVariants::assign()`: exact shares by largest remainder, people ordered by `crc32(person id | broadcast id)`. The version is stored on `broadcast_recipients.variant`, so a retry resends the same one. Liquid sees `{{ broadcast.variant }}`.
 - The composer has an A/B test panel (weights, version picker, leader by open or click rate, `broadcasts.ab_metric`). The delivery report shows sent, delivered, opened and clicked per version from the message tracking columns, plus a Version column. MCP `get_broadcast` returns `ab_test`.
-- Not built: holding part of the audience back and sending the winner to the rest later. MCP draft tools can't set versions yet.
+- Holding part of the audience back and sending the winner to the rest: see the next section. MCP draft tools can't set versions yet.
 - Needs `php artisan migrate`. 6 feature tests (`BroadcastAbTestTest`).
 
+## A/B test groups and the winner send (v0.2.0)
+
+- An A/B broadcast can test on part of its audience first (`broadcasts.ab_test_percent`, 1–99). `BroadcastSender::send()` calls `BroadcastVariants::split()`: only the test group is passed to `assign()`, and everyone else gets a `held` recipient row with no version. The group has at least one person per version and is drawn in its own hash order (`crc32(id|test-group:broadcast)`).
+- Completion: the broadcast completes when the test group finishes; held rows don't count as pending. The report shows them as "Waiting for the winner" (outcome bar, stat, filter chip, broadcast list), and `counts.held` in MCP `get_broadcast`.
+- The report's A/B panel has "Send version X to the remaining N" (leader preselected, any version allowed, confirm first). `POST /broadcasts/{id}/send-winner` → `BroadcastSender::sendWinner()` sets the version on the held rows, marks them `winner_send`, queues and dispatches them, and records `ab_winner` and `ab_winner_sent_at`. It runs once.
+- A/B results leave out `winner_send` rows, so they stay the test group's numbers.
+- Optional automatic winner: `ab_winner_after_hours` (1–168). `engage:tick` calls `BroadcastSender::sendDueWinners()`, which sends the leader once the wait is over and the test group is done. With no leader it sends nothing and stamps `ab_winner_auto_skipped_at`, and the report hands the choice back to a person.
+- Needs `php artisan migrate`. 6 more feature tests in `BroadcastAbTestTest` (12 in all).

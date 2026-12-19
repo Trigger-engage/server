@@ -22,7 +22,7 @@ class BroadcastVariants
      *
      * @param  array<int, array{weight?: int|null, subject?: string|null, preheader?: string|null, body?: string|null}>  $variants
      */
-    public function sync(Broadcast $broadcast, array $variants, ?string $metric = null): void
+    public function sync(Broadcast $broadcast, array $variants, ?string $metric = null, ?int $testPercent = null, ?int $winnerAfterHours = null): void
     {
         $variants = array_values($variants);
 
@@ -34,7 +34,7 @@ class BroadcastVariants
             throw ValidationException::withMessages(['variants' => 'An A/B test can have at most four versions.']);
         }
 
-        DB::transaction(function () use ($broadcast, $variants, $metric): void {
+        DB::transaction(function () use ($broadcast, $variants, $metric, $testPercent, $winnerAfterHours): void {
             $broadcast->variants()->delete();
 
             foreach ($variants as $index => $variant) {
@@ -50,7 +50,15 @@ class BroadcastVariants
                 ]);
             }
 
-            $broadcast->update(['ab_metric' => $variants === [] ? null : (in_array($metric, self::METRICS, true) ? $metric : null)]);
+            $testing = $variants !== [];
+            // A test group only means something under a test, and an automatic
+            // winner only means something with people held back for it.
+            $testPercent = $testing && $testPercent !== null && $testPercent >= 1 && $testPercent <= 99 ? $testPercent : null;
+            $broadcast->update([
+                'ab_metric' => $testing ? (in_array($metric, self::METRICS, true) ? $metric : null) : null,
+                'ab_test_percent' => $testPercent,
+                'ab_winner_after_hours' => $testPercent !== null && $winnerAfterHours ? $winnerAfterHours : null,
+            ]);
         });
 
         $broadcast->unsetRelation('variants');
@@ -106,6 +114,39 @@ class BroadcastVariants
     }
 
     /**
+     * Split an audience for the send. Without a test group everyone gets a
+     * version. With one, only that share does; the rest are held for the
+     * winner.
+     *
+     * The test group is drawn in a different hash order from the one assign()
+     * uses, so who is tested and which version they get are independent. It
+     * holds at least one person per version where the audience allows, and a
+     * group that would cover everyone holds no one back.
+     *
+     * @param  Collection<int, int>  $personIds
+     * @return array{0: array<int, string>, 1: array<int, int>} person id => variant key, held person ids
+     */
+    public function split(Broadcast $broadcast, Collection $personIds): array
+    {
+        $variants = $broadcast->variants;
+        $percent = $broadcast->ab_test_percent;
+        if ($variants->count() < 2 || ! $percent) {
+            return [$this->assign($broadcast, $personIds, $variants), []];
+        }
+
+        $ordered = $personIds
+            ->sortBy(fn (int $id) => sprintf('%010u|%010d', crc32($id.'|test-group:'.$broadcast->id), $id))
+            ->values();
+        $total = $ordered->count();
+        $size = min($total, max($variants->count(), (int) round($total * $percent / 100)));
+
+        return [
+            $this->assign($broadcast, $ordered->take($size)->values(), $variants),
+            $ordered->slice($size)->values()->all(),
+        ];
+    }
+
+    /**
      * How each version did. Rates are over messages sent, since a skipped
      * person never had a chance to open anything. Opens and clicks come from
      * the provider's webhooks, so a channel that reports neither shows zero.
@@ -122,6 +163,9 @@ class BroadcastVariants
         $rows = DB::table('broadcast_recipients')
             ->leftJoin('messages', 'messages.id', '=', 'broadcast_recipients.message_id')
             ->where('broadcast_recipients.broadcast_id', $broadcast->id)
+            // The test's own numbers: the winner's send to everyone else would
+            // swamp its version's rates and make the comparison meaningless.
+            ->where('broadcast_recipients.winner_send', false)
             ->groupBy('broadcast_recipients.variant')
             ->selectRaw('broadcast_recipients.variant as variant')
             ->selectRaw('count(*) as recipients')
@@ -162,6 +206,42 @@ class BroadcastVariants
             'metric' => $metric,
             'leading' => $this->leading($variants, $metric === 'clicked' ? 'click_rate' : 'open_rate'),
             'variants' => $variants->all(),
+            'test_group' => $this->testGroup($broadcast),
+        ];
+    }
+
+    /**
+     * The held-back part of the audience: how many are still waiting, which
+     * version went to them, and when it goes (or went) automatically.
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function testGroup(Broadcast $broadcast): ?array
+    {
+        if (! $broadcast->ab_test_percent) {
+            return null;
+        }
+
+        $winner = DB::table('broadcast_recipients')
+            ->where('broadcast_id', $broadcast->id)
+            ->where('winner_send', true)
+            ->selectRaw('count(*) as recipients')
+            ->selectRaw("sum(case when status = 'sent' then 1 else 0 end) as sent")
+            ->selectRaw("sum(case when status in ('queued', 'sending') then 1 else 0 end) as pending")
+            ->first();
+        $hours = $broadcast->ab_winner_after_hours;
+
+        return [
+            'percent' => $broadcast->ab_test_percent,
+            'held' => $broadcast->recipients()->where('status', 'held')->count(),
+            'winner' => $broadcast->ab_winner,
+            'winner_sent_at' => $broadcast->ab_winner_sent_at?->toIso8601String(),
+            'winner_recipients' => (int) ($winner->recipients ?? 0),
+            'winner_sent' => (int) ($winner->sent ?? 0),
+            'winner_pending' => (int) ($winner->pending ?? 0),
+            'auto_after_hours' => $hours,
+            'auto_due_at' => $hours && $broadcast->started_at ? $broadcast->started_at->copy()->addHours($hours)->toIso8601String() : null,
+            'auto_skipped_at' => $broadcast->ab_winner_auto_skipped_at?->toIso8601String(),
         ];
     }
 

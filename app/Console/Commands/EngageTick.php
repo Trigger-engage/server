@@ -16,6 +16,7 @@ use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\RunEventWait;
 use TriggerEngage\Server\Models\RunGoalSubscription;
 use TriggerEngage\Server\Models\RunStep;
+use TriggerEngage\Server\Services\BroadcastSender;
 
 class EngageTick extends Command
 {
@@ -23,12 +24,13 @@ class EngageTick extends Command
 
     protected $description = 'Wake automation runs whose delay has elapsed';
 
-    public function handle(EventWaitManager $eventWaits, SegmentManager $segments): int
+    public function handle(EventWaitManager $eventWaits, SegmentManager $segments, BroadcastSender $broadcasts): int
     {
         $this->recoverStaleSendReservations();
         [$redispatched, $abandoned] = $this->resumeStalledRuns();
         $this->cancelFinishedGoalSubscriptions();
         $this->collectExpoPushReceipts();
+        [$winners] = $this->isolatedResult(fn () => $broadcasts->sendDueWinners(), [0, 0]);
 
         // Behavioural audiences whose conditions are time-bound (e.g. "inactive
         // for 14 days") drift purely as time passes, so sweep stale ones here.
@@ -52,7 +54,7 @@ class EngageTick extends Command
             $this->isolated(fn () => $eventWaits->resolveTimeout((int) $waitId));
         }
 
-        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s).");
+        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s).");
 
         return self::SUCCESS;
     }
@@ -142,6 +144,24 @@ class EngageTick extends Command
             report($e);
 
             return false;
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $work
+     * @param  T  $fallback
+     * @return T
+     */
+    protected function isolatedResult(callable $work, mixed $fallback): mixed
+    {
+        try {
+            return $work();
+        } catch (Throwable $e) {
+            report($e);
+
+            return $fallback;
         }
     }
 

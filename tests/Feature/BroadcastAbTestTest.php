@@ -35,7 +35,7 @@ class BroadcastAbTestTest extends TestCase
     }
 
     /** @param  array<int, array<string, mixed>>  $variants */
-    protected function saveVariants(Broadcast $broadcast, array $headers, array $variants, ?string $metric = null)
+    protected function saveVariants(Broadcast $broadcast, array $headers, array $variants, ?string $metric = null, array $extra = [])
     {
         return $this->put("/app/broadcasts/{$broadcast->id}", [
             'channel' => 'email',
@@ -45,7 +45,20 @@ class BroadcastAbTestTest extends TestCase
             'layout' => 'mytherapist',
             'variants' => $variants,
             'ab_metric' => $metric,
+            ...$extra,
         ], $headers);
+    }
+
+    /** @return array<string, int> status => count */
+    protected function statusCounts(Broadcast $broadcast): array
+    {
+        return $broadcast->recipients()->selectRaw('status, count(*) as total')->groupBy('status')->orderBy('status')->pluck('total', 'status')->map(fn ($n) => (int) $n)->all();
+    }
+
+    protected function openVersion(Broadcast $broadcast, string $key): void
+    {
+        $broadcast->recipients()->with('message')->where('variant', $key)->where('winner_send', false)->get()
+            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now()]));
     }
 
     public function test_each_recipient_gets_one_version_in_proportion_to_the_weights(): void
@@ -158,5 +171,144 @@ class BroadcastAbTestTest extends TestCase
         // An older client that never sends `variants` leaves the test alone.
         $this->put("/app/broadcasts/{$broadcast->id}", ['channel' => 'email', 'name' => 'December', 'body' => '<p>New A</p>', 'layout' => 'mytherapist'], $headers)->assertSessionHasNoErrors();
         $this->assertSame(2, $broadcast->variants()->count());
+    }
+
+    public function test_a_test_group_sends_versions_to_its_share_and_holds_everyone_else(): void
+    {
+        [, $headers, $broadcast] = $this->makeDraft(10);
+        $this->saveVariants($broadcast, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Other']], 'opened', ['ab_test_percent' => 20])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(20, $broadcast->refresh()->ab_test_percent);
+
+        $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers)->assertRedirect();
+
+        // The test group finishing completes the broadcast; the held people
+        // wait on the report, not in the send queue.
+        $this->assertSame('completed', $broadcast->refresh()->status);
+        $this->assertSame(['held' => 8, 'sent' => 2], $this->statusCounts($broadcast));
+        $this->assertSame(['A' => 1, 'B' => 1], $broadcast->recipients()->where('status', 'sent')->orderBy('variant')->pluck('variant')->countBy()->all());
+        $this->assertSame(0, $broadcast->recipients()->where('status', 'held')->whereNotNull('variant')->count());
+        $this->assertSame(0, $broadcast->recipients()->where('status', 'held')->whereNotNull('message_id')->count());
+
+        $this->get("/app/broadcasts/{$broadcast->id}", $headers)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('counts.held', 8)
+                ->where('abTest.test_group.percent', 20)
+                ->where('abTest.test_group.held', 8)
+                ->where('abTest.test_group.winner', null)
+            );
+    }
+
+    public function test_the_test_group_keeps_one_person_per_version_and_never_holds_back_everyone(): void
+    {
+        [, $headers, $broadcast] = $this->makeDraft(3);
+        $this->saveVariants($broadcast, $headers, [['weight' => 34], ['weight' => 33, 'subject' => 'B'], ['weight' => 33, 'subject' => 'C']], null, ['ab_test_percent' => 10]);
+
+        $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers);
+
+        // 10% of 3 rounds to nobody; each version still gets one person.
+        $this->assertSame(['sent' => 3], $this->statusCounts($broadcast));
+    }
+
+    public function test_sending_the_winner_sends_that_version_to_the_held_people_once(): void
+    {
+        [, $headers, $broadcast] = $this->makeDraft(10);
+        $this->saveVariants($broadcast, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Subject B for {{ person.first_name }}']], 'opened', ['ab_test_percent' => 20]);
+        $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers);
+        $this->openVersion($broadcast, 'B');
+
+        $this->post("/app/broadcasts/{$broadcast->id}/send-winner", ['variant' => 'B'], $headers)
+            ->assertSessionHasNoErrors()->assertRedirect();
+
+        $broadcast->refresh();
+        $this->assertSame('completed', $broadcast->status);
+        $this->assertSame('B', $broadcast->ab_winner);
+        $this->assertNotNull($broadcast->ab_winner_sent_at);
+        $this->assertSame(['sent' => 10], $this->statusCounts($broadcast));
+        $winners = $broadcast->recipients()->with('message', 'person')->where('winner_send', true)->get();
+        $this->assertCount(8, $winners);
+        $winners->each(fn ($recipient) => $this->assertSame('Subject B for '.$recipient->person->attributes['first_name'], $recipient->message->subject));
+
+        // The test's results are still the test group's alone.
+        $this->get("/app/broadcasts/{$broadcast->id}", $headers)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('counts.held', 0)
+                ->where('abTest.leading', 'B')
+                ->where('abTest.variants.1.sent', 1)
+                ->where('abTest.variants.1.open_rate', 100)
+                ->where('abTest.test_group.winner', 'B')
+                ->where('abTest.test_group.held', 0)
+                ->where('abTest.test_group.winner_sent', 8)
+            );
+
+        // It can't go twice.
+        $this->post("/app/broadcasts/{$broadcast->id}/send-winner", ['variant' => 'A'], $headers)->assertSessionHasErrors('broadcast');
+        $this->assertSame(8, $broadcast->recipients()->where('variant', 'B')->where('winner_send', true)->count());
+    }
+
+    public function test_the_winner_must_be_one_of_the_versions(): void
+    {
+        [, $headers, $broadcast] = $this->makeDraft(10);
+        $this->saveVariants($broadcast, $headers, [['weight' => 50], ['weight' => 50]], null, ['ab_test_percent' => 20]);
+        $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers);
+
+        $this->post("/app/broadcasts/{$broadcast->id}/send-winner", ['variant' => 'C'], $headers)->assertSessionHasErrors('variant');
+        $this->post("/app/broadcasts/{$broadcast->id}/send-winner", ['variant' => 'Z'], $headers)->assertSessionHasErrors('variant');
+        $this->assertSame(8, $broadcast->recipients()->where('status', 'held')->count());
+    }
+
+    public function test_the_tick_sends_the_leader_once_the_wait_is_over_and_leaves_a_tie_to_a_person(): void
+    {
+        [$workspace, $headers, $broadcast] = $this->makeDraft(10);
+        $this->saveVariants($broadcast, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Other']], 'opened', ['ab_test_percent' => 20, 'ab_winner_after_hours' => 4]);
+        $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers);
+        $this->openVersion($broadcast, 'A');
+
+        $this->travel(3)->hours();
+        $this->artisan('engage:tick')->assertSuccessful();
+        $this->assertNull($broadcast->refresh()->ab_winner);
+        $this->assertSame(8, $broadcast->recipients()->where('status', 'held')->count());
+
+        $this->travel(2)->hours();
+        $this->artisan('engage:tick')->assertSuccessful();
+        $this->assertSame('A', $broadcast->refresh()->ab_winner);
+        $this->assertSame(0, $broadcast->recipients()->where('status', 'held')->count());
+
+        // No opens on either version: nobody leads, so nothing goes out on its own.
+        $this->travelBack();
+        $tie = $workspace->broadcasts()->create([...$broadcast->only('channel', 'segment_id', 'template_id', 'channel_id', 'subject', 'body'), 'name' => 'Tie', 'status' => 'draft']);
+        $this->saveVariants($tie, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Other']], 'opened', ['ab_test_percent' => 20, 'ab_winner_after_hours' => 1]);
+        $this->post("/app/broadcasts/{$tie->id}/send", [], $headers);
+        $this->travel(2)->hours();
+        $this->artisan('engage:tick')->assertSuccessful();
+
+        $tie->refresh();
+        $this->assertNull($tie->ab_winner);
+        $this->assertNotNull($tie->ab_winner_auto_skipped_at);
+        $this->assertSame(8, $tie->recipients()->where('status', 'held')->count());
+
+        // A person can still send it.
+        $this->post("/app/broadcasts/{$tie->id}/send-winner", ['variant' => 'B'], $headers)->assertSessionHasNoErrors();
+        $this->assertSame('B', $tie->refresh()->ab_winner);
+    }
+
+    public function test_turning_the_test_off_clears_the_test_group(): void
+    {
+        [, $headers, $broadcast] = $this->makeDraft(4);
+        $this->saveVariants($broadcast, $headers, [['weight' => 50], ['weight' => 50]], null, ['ab_test_percent' => 25, 'ab_winner_after_hours' => 6]);
+
+        $this->get("/app/broadcasts/{$broadcast->id}/edit", $headers)
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('broadcast.ab_test_percent', 25)
+                ->where('broadcast.ab_winner_after_hours', 6)
+            );
+
+        $this->saveVariants($broadcast, $headers, [], null, ['ab_test_percent' => 25, 'ab_winner_after_hours' => 6]);
+        $broadcast->refresh();
+        $this->assertNull($broadcast->ab_test_percent);
+        $this->assertNull($broadcast->ab_winner_after_hours);
+
+        $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers);
+        $this->assertSame(['sent' => 4], $this->statusCounts($broadcast));
     }
 }

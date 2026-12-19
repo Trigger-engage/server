@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use TriggerEngage\Server\Jobs\SendBroadcastRecipient;
 use TriggerEngage\Server\Models\Broadcast;
+use TriggerEngage\Server\Models\BroadcastRecipient;
 
 class BroadcastSender
 {
@@ -33,14 +34,24 @@ class BroadcastSender
             }
 
             // Under an A/B test each person is given their version now, so a
-            // retry or a redelivered job sends them the same one again.
-            $variants = app(BroadcastVariants::class)->assign($locked, $personIds, $locked->variants);
+            // retry or a redelivered job sends them the same one again. With a
+            // test group, everyone outside it is held for the winner instead:
+            // a row with no version that the send job ignores.
+            [$variants, $held] = app(BroadcastVariants::class)->split($locked, $personIds);
+            $held = array_flip($held);
 
             $now = now();
-            $locked->recipients()->insertOrIgnore($personIds->map(fn ($id) => ['broadcast_id' => $locked->id, 'person_id' => $id, 'variant' => $variants[$id] ?? null, 'status' => 'queued', 'created_at' => $now, 'updated_at' => $now])->all());
+            $locked->recipients()->insertOrIgnore($personIds->map(fn ($id) => [
+                'broadcast_id' => $locked->id,
+                'person_id' => $id,
+                'variant' => $variants[$id] ?? null,
+                'status' => isset($held[$id]) ? BroadcastRecipient::STATUS_HELD : 'queued',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ])->all());
             $locked->update(['status' => 'sending', 'started_at' => $now]);
 
-            return $locked->recipients()->pluck('id')->all();
+            return $locked->recipients()->where('status', 'queued')->pluck('id')->all();
         });
 
         $this->dispatch($recipientIds, $afterResponse);
@@ -71,6 +82,83 @@ class BroadcastSender
         $this->dispatch($recipientIds, $afterResponse);
 
         return count($recipientIds);
+    }
+
+    /**
+     * Send one version to everyone an A/B test group held back. It runs once:
+     * the held rows take the version, are marked as the winner's send (so the
+     * test's own results stay as they were) and go out like any other send.
+     *
+     * The broadcast completed when the test group finished; this puts it back
+     * to sending until the rest are through.
+     */
+    public function sendWinner(Broadcast $broadcast, string $variant, bool $afterResponse = false): int
+    {
+        $recipientIds = DB::transaction(function () use ($broadcast, $variant): array {
+            $locked = Broadcast::query()->with('variants')->lockForUpdate()->findOrFail($broadcast->id);
+
+            if (! $locked->variants->contains('key', $variant)) {
+                throw ValidationException::withMessages(['variant' => "This broadcast has no version {$variant}."]);
+            }
+
+            $ids = $locked->recipients()->where('status', BroadcastRecipient::STATUS_HELD)->pluck('id');
+            if ($ids->isEmpty()) {
+                throw ValidationException::withMessages(['broadcast' => 'No one is waiting for the winner. It may already have been sent.']);
+            }
+
+            $now = now();
+            $locked->recipients()->whereKey($ids)->update(['status' => 'queued', 'variant' => $variant, 'winner_send' => true, 'updated_at' => $now]);
+            $locked->update(['status' => 'sending', 'completed_at' => null, 'ab_winner' => $variant, 'ab_winner_sent_at' => $now]);
+
+            return $ids->all();
+        });
+
+        $this->dispatch($recipientIds, $afterResponse);
+
+        return count($recipientIds);
+    }
+
+    /**
+     * For broadcasts set to pick their own winner: once the wait is over and
+     * the test group has finished, send the leading version to the rest. When
+     * no version is ahead, nothing is sent; the choice is left to a person and
+     * the report says so. Called from engage:tick.
+     *
+     * @return array{0: int, 1: int} winners sent, broadcasts left for a person
+     */
+    public function sendDueWinners(): array
+    {
+        $sent = 0;
+        $skipped = 0;
+        $variants = app(BroadcastVariants::class);
+
+        Broadcast::query()
+            ->with('variants')
+            ->where('status', 'completed')
+            ->whereNotNull('ab_winner_after_hours')
+            ->whereNull('ab_winner')
+            ->whereNull('ab_winner_auto_skipped_at')
+            ->whereHas('recipients', fn ($query) => $query->where('status', BroadcastRecipient::STATUS_HELD))
+            ->get()
+            ->filter(fn (Broadcast $broadcast) => $broadcast->started_at?->copy()->addHours($broadcast->ab_winner_after_hours)->lte(now()))
+            ->each(function (Broadcast $broadcast) use ($variants, &$sent, &$skipped): void {
+                $leading = $variants->results($broadcast)['leading'] ?? null;
+                if ($leading === null) {
+                    $broadcast->update(['ab_winner_auto_skipped_at' => now()]);
+                    $skipped++;
+
+                    return;
+                }
+
+                try {
+                    $this->sendWinner($broadcast, $leading);
+                    $sent++;
+                } catch (ValidationException) {
+                    // A person sent it between the query and here.
+                }
+            });
+
+        return [$sent, $skipped];
     }
 
     /** @param  array<int, int>  $recipientIds */

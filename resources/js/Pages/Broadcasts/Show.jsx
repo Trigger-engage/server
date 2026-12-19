@@ -1,5 +1,6 @@
 import { Link, router, usePage } from '@inertiajs/react';
-import Layout, { EmptyState, PageHeader, StatusBadge, panelClass, secondaryButtonClass } from '../../components/Layout';
+import { useState } from 'react';
+import Layout, { EmptyState, PageHeader, StatusBadge, buttonClass, inputClass, panelClass, secondaryButtonClass } from '../../components/Layout';
 import { engagePath } from '../../lib/engagePath';
 
 // Machine reasons written by SendBroadcastRecipient, translated for the
@@ -28,6 +29,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, reas
         { key: 'skipped', value: counts.skipped, bar: 'bg-amber-400/70' },
         { key: 'failed', value: counts.failed, bar: 'bg-rose-400/80' },
         { key: 'pending', value: counts.pending, bar: 'bg-slate-500/60' },
+        { key: 'held', value: counts.held ?? 0, bar: 'bg-sky-400/40' },
     ].filter((segment) => segment.value > 0);
 
     const retry = () => {
@@ -68,7 +70,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, reas
                 ? <div className="mt-4"><EmptyState title="No recipients" description="This broadcast has no recipient records." /></div>
                 : <>
                     <div className="mt-5 flex h-3 w-full overflow-hidden rounded-full bg-white/5" role="img"
-                        aria-label={`${counts.sent} sent, ${counts.skipped} skipped, ${counts.failed} failed${counts.pending ? `, ${counts.pending} pending` : ''} of ${counts.total}`}>
+                        aria-label={`${counts.sent} sent, ${counts.skipped} skipped, ${counts.failed} failed${counts.pending ? `, ${counts.pending} pending` : ''}${counts.held ? `, ${counts.held} waiting for the winner` : ''} of ${counts.total}`}>
                         {segments.map((segment) => <div key={segment.key} className={segment.bar} style={{ width: `${(segment.value / counts.total) * 100}%` }} />)}
                     </div>
                     <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -77,12 +79,14 @@ export default function Show({ workspace, broadcast, counts, abTest = null, reas
                         <Stat label="Failed" value={counts.failed} tone="text-rose-300" hint={counts.failed > 0 ? 'Something broke — see reasons below' : undefined} />
                         {counts.pending > 0
                             ? <Stat label="Still sending" value={counts.pending} tone="text-slate-300" />
-                            : <Stat label="Total" value={counts.total} tone="text-slate-200" />}
+                            : counts.held > 0
+                                ? <Stat label="Waiting for the winner" value={counts.held} tone="text-sky-200" hint={`Of ${counts.total} in the audience`} />
+                                : <Stat label="Total" value={counts.total} tone="text-slate-200" />}
                     </div>
                 </>}
         </section>
 
-        {abTest && <AbResults abTest={abTest} />}
+        {abTest && <AbResults abTest={abTest} broadcast={broadcast} error={errors?.variant} />}
 
         {reasons.length > 0 && <section className={`${panelClass} mt-6`}>
             <h2 className="font-semibold">Why people were skipped or failed</h2>
@@ -111,6 +115,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, reas
                     {filterChip('sent', 'Sent', counts.sent)}
                     {filterChip('skipped', 'Skipped', counts.skipped)}
                     {filterChip('failed', 'Failed', counts.failed)}
+                    {counts.held > 0 && filterChip('held', 'Waiting for the winner', counts.held)}
                 </div>
             </div>
             {recipients.data.length === 0
@@ -163,15 +168,18 @@ export default function Show({ workspace, broadcast, counts, abTest = null, reas
     </Layout>;
 }
 
-function AbResults({ abTest }) {
+function AbResults({ abTest, broadcast, error }) {
     const byClicks = abTest.metric === 'clicked';
     const rateOf = (variant) => (byClicks ? variant.click_rate : variant.open_rate);
+    const group = abTest.test_group;
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">A/B results</h2>
         <p className="mt-1 text-xs leading-5 text-slate-400">
             {abTest.leading ? `Version ${abTest.leading} is ahead on ${byClicks ? 'click' : 'open'} rate.` : `No version is ahead on ${byClicks ? 'click' : 'open'} rate yet.`}
+            {group && ` These numbers are from the ${group.percent}% test group.`}
             {' '}Opens and clicks come from your provider's tracking, so they keep coming in for a few days after the send. Rates are out of messages sent.
         </p>
+        {group && <WinnerSend abTest={abTest} group={group} broadcast={broadcast} error={error} />}
         <div className="mt-4 grid gap-3 md:grid-cols-2">
             {abTest.variants.map((variant) => {
                 const rate = rateOf(variant);
@@ -182,7 +190,7 @@ function AbResults({ abTest }) {
                     </div>
                     {variant.subject && <p className="mt-1 truncate text-xs text-slate-400" title={variant.subject}>{variant.subject}</p>}
                     <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-emerald-400" style={{ width: `${Math.min(100, rate ?? 0)}%` }} /></div>
-                    <dl className="mt-3 grid grid-cols-4 gap-2 text-xs">
+                    <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
                         <Mini label="Sent" value={variant.sent} />
                         <Mini label="Delivered" value={variant.delivered} />
                         <Mini label="Opened" value={variant.opened} hint={variant.open_rate !== null ? `${variant.open_rate}%` : null} />
@@ -193,6 +201,60 @@ function AbResults({ abTest }) {
             })}
         </div>
     </section>;
+}
+
+// The rest of the audience, held back while the test group decides. Until a
+// version goes to them this offers the send (the leader by default); after,
+// it says which version went and how that send is going.
+function WinnerSend({ abTest, group, broadcast, error }) {
+    const [choice, setChoice] = useState(abTest.leading ?? abTest.variants[0]?.key ?? 'A');
+    const [sending, setSending] = useState(false);
+    const people = (n) => `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`;
+    const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+    if (group.winner) {
+        return <div className="mt-4 rounded-lg border border-emerald-400/30 bg-emerald-400/5 p-4 text-sm">
+            <p className="font-medium text-emerald-100">Version {group.winner} went to the other {people(group.winner_recipients)}.</p>
+            <p className="mt-1 text-xs text-slate-400">
+                Sent {when(group.winner_sent_at)}.{' '}
+                {group.winner_pending > 0 ? `${group.winner_sent} sent so far, ${group.winner_pending} still sending.` : `${group.winner_sent} sent. The outcome above includes them.`}
+            </p>
+        </div>;
+    }
+
+    if (group.held === 0) return null;
+
+    const send = () => {
+        const confirmText = `Send version ${choice} to the other ${people(group.held)} in “${broadcast.name}”?`
+            + (abTest.leading && choice !== abTest.leading ? ` Version ${abTest.leading} is the one ahead right now.` : '')
+            + " It goes out now and can't be undone. The test results above stay as they are.";
+        if (!window.confirm(confirmText)) return;
+        router.post(engagePath(`broadcasts/${broadcast.id}/send-winner`), { variant: choice }, {
+            preserveScroll: true,
+            onStart: () => setSending(true),
+            onFinish: () => setSending(false),
+        });
+    };
+
+    let timing = 'Look at the results, then choose the version they get.';
+    if (group.auto_skipped_at) {
+        timing = `No version was ahead when the ${group.auto_after_hours}-hour wait ended, so nothing went out on its own. Pick the version they get.`;
+    } else if (group.auto_due_at) {
+        timing = `If a version is ahead at ${when(group.auto_due_at)}, it goes to them then. You can send one sooner.`;
+    }
+
+    return <div className="mt-4 rounded-lg border border-sky-400/30 bg-sky-400/5 p-4">
+        <p className="text-sm font-medium text-sky-100">{people(group.held)} {group.held === 1 ? 'is' : 'are'} waiting for the winner</p>
+        <p className="mt-1 text-xs leading-5 text-slate-400">They weren't in the test group. {timing}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+            <label className="sr-only" htmlFor="winner-version">Version to send</label>
+            <select id="winner-version" className={`${inputClass.replace('w-full', 'w-auto')} mt-0`} value={choice} onChange={(e) => setChoice(e.target.value)}>
+                {abTest.variants.map((variant) => <option key={variant.key} value={variant.key}>Version {variant.key}{abTest.leading === variant.key ? ' (leading)' : ''}</option>)}
+            </select>
+            <button type="button" className={buttonClass} disabled={sending} onClick={send}>Send version {choice} to the remaining {group.held.toLocaleString()}</button>
+        </div>
+        {error && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
+    </div>;
 }
 
 function Mini({ label, value, hint }) {
