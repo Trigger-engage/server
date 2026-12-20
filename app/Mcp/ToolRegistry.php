@@ -23,6 +23,7 @@ use TriggerEngage\Server\Mcp\Tools\Live\PauseAutomation;
 use TriggerEngage\Server\Mcp\Tools\Live\PublishAutomation;
 use TriggerEngage\Server\Mcp\Tools\Live\RetryBroadcastFailures;
 use TriggerEngage\Server\Mcp\Tools\Live\SendBroadcast;
+use TriggerEngage\Server\Mcp\Tools\Live\SendBroadcastWinner;
 use TriggerEngage\Server\Mcp\Tools\Messages\GetMessage;
 use TriggerEngage\Server\Mcp\Tools\Messages\SearchMessages;
 use TriggerEngage\Server\Mcp\Tools\People\GetPerson;
@@ -90,6 +91,7 @@ class ToolRegistry
         PublishAutomation::class,
         PauseAutomation::class,
         SendBroadcast::class,
+        SendBroadcastWinner::class,
         RetryBroadcastFailures::class,
     ];
 

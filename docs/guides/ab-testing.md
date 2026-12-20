@@ -129,8 +129,44 @@ provider's delivery webhooks, so a provider that doesn't report them shows zero.
 
 Liquid can read the version as `{{ broadcast.variant }}`, for example to tag links.
 
-Broadcasts don't yet hold back part of the audience and send the winner to the rest later. To
-do that by hand, test on a smaller segment first, then send the winning version to the rest.
+### Test on part of the audience, then send the winner
+
+Tick **Test on part of the audience first** in the A/B test panel and set the **test group**,
+for example 20%. When the broadcast sends:
+
+- Only the test group gets a version, split between the versions by their weights as above. The
+  group always has at least one person per version, and a group that would cover the whole
+  audience holds no one back.
+- Everyone else gets a recipient row with the status `held` and no version. Nothing is sent to
+  them yet. Who is in the test group is fixed by a hash of their id and the broadcast's (a
+  different hash from the one that picks versions, so the two choices are independent).
+- The broadcast is marked **completed** once the test group has finished. The held people don't
+  keep it in `sending`, so retrying failed test sends still works. The delivery report shows
+  them as **Waiting for the winner**, in the outcome bar, the stats, a filter chip and the
+  broadcast list.
+
+**Sending the winner.** Under the A/B results the report shows how many people are waiting,
+with a version picker (the leader is preselected, but any version can be chosen) and a
+**Send version X to the remaining N** button. It asks you to confirm, because it can't be
+undone. The held rows take that version, are marked `winner_send`, and go out like any other
+send; the broadcast is back in `sending` until they're through. It runs once: a second send is
+refused.
+
+The A/B results stay the test group's own numbers after the winner goes out. The winner's send
+is left out of them, because the rest of the audience would otherwise swamp that version's
+rates. The report says which version went to the rest and when.
+
+**Sending the winner automatically.** Tick **Send the leader automatically after** and set the
+hours (1–168). `engage:tick` sends the leading version once that many hours have passed since
+the broadcast started and the test group has finished. If no version is ahead at that point
+(no opens or clicks yet, or a tie), nothing is sent on its own: the report says so and the
+choice is left to you.
+
+The MCP `get_broadcast` tool returns the held count under `counts.held` and the test group's
+state under `ab_test.test_group`. The MCP draft tools (`create_broadcast_draft`,
+`update_broadcast_draft`) set versions, the test group and the automatic winner through their
+`ab_test` argument, and the live tool `send_broadcast_winner` sends the winner to the held people
+after a preview and a confirmation; see [MCP](./mcp.md).
 
 ## Next
 

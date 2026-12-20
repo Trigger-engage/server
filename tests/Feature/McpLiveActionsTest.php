@@ -80,7 +80,7 @@ class McpLiveActionsTest extends TestCase
 
         config(['trigger-engage-server.mcp.live' => true]);
         $tools = collect($this->mcp($this->key, 'tools/list')->json('result.tools'))->keyBy('name');
-        $this->assertCount(38, $tools);
+        $this->assertCount(39, $tools);
         $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => false, 'openWorldHint' => false],
             collect($tools['send_broadcast']['annotations'])->except('title')->all());
         $this->assertTrue($this->tool($this->key, 'get_workspace')['mcp']['can_act']);

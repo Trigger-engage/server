@@ -106,6 +106,7 @@ const STATUS_BADGE_STYLES = {
     active: 'bg-emerald-400/10 text-emerald-300',
     draft: 'bg-slate-400/10 text-slate-300',
     queued: 'bg-slate-400/10 text-slate-300',
+    held: 'bg-sky-400/10 text-sky-200',
     skipped: 'bg-amber-400/10 text-amber-200',
     sending: 'bg-amber-400/10 text-amber-200',
     paused: 'bg-amber-400/10 text-amber-200',

@@ -8,6 +8,8 @@ use TriggerEngage\Server\Mcp\Context;
 use TriggerEngage\Server\Mcp\Support\Audit;
 use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Mcp\ToolError;
+use Illuminate\Support\Facades\DB;
+use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsAbTests;
 use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsContent;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Segment;
@@ -16,7 +18,7 @@ use TriggerEngage\Server\Services\BroadcastAudience;
 
 class CreateBroadcastDraft extends Tool
 {
-    use DraftsContent;
+    use DraftsAbTests, DraftsContent;
 
     public function __construct(EmailLayoutRenderer $layouts, TemplateRenderer $renderer, protected BroadcastAudience $audience)
     {
@@ -39,7 +41,8 @@ class CreateBroadcastDraft extends Tool
         return 'Start a one-off campaign to a segment as a draft. Like the dashboard\'s composer, it copies a template\'s '
             .'content into the broadcast (edit it with update_broadcast_draft; the template is left alone). Nothing is sent: '
             .'a person reviews and presses Send in the dashboard. Returns the audience estimate: how many members would '
-            .'receive it and how many would be skipped for no address, suppression or a topic opt-out.';
+            .'receive it and how many would be skipped for no address, suppression or a topic opt-out. ab_test sets up an A/B '
+            .'test (versions, test group, automatic winner) in the same call.';
     }
 
     public function properties(): array
@@ -49,6 +52,7 @@ class CreateBroadcastDraft extends Tool
             'segment_id' => ['type' => ['integer', 'string'], 'description' => 'The audience: numeric id or seg_… public id.'],
             'template_id' => ['type' => 'integer', 'description' => 'Where the content starts from. Its channel (email, SMS, push) is the broadcast\'s.'],
             'channel_id' => ['type' => 'integer', 'description' => 'Which provider sends it (see list_channels). Default: the workspace default for that channel type.'],
+            ...$this->abTestProperty(),
         ];
     }
 
@@ -64,6 +68,7 @@ class CreateBroadcastDraft extends Tool
             'segment_id' => ['required'],
             'template_id' => ['required', 'integer'],
             'channel_id' => ['nullable', 'integer'],
+            ...$this->abTestRules(),
         ];
     }
 
@@ -90,15 +95,25 @@ class CreateBroadcastDraft extends Tool
                 : "There is no {$template->channel} channel set up to send this.");
         }
 
-        $broadcast = $workspace->broadcasts()->create([
-            'name' => $arguments['name'],
-            'status' => 'draft',
-            'channel' => $template->channel,
-            'segment_id' => $segment->id,
-            'template_id' => $template->id,
-            'channel_id' => $channel->id,
-            ...$this->snapshotFrom($template),
-        ]);
+        $snapshot = $this->snapshotFrom($template);
+        $abTest = $this->plannedAbTest($arguments, ['name' => $arguments['name'], 'channel' => $template->channel, ...$snapshot], null, $context);
+
+        $broadcast = DB::transaction(function () use ($workspace, $arguments, $template, $segment, $channel, $snapshot, $abTest) {
+            $broadcast = $workspace->broadcasts()->create([
+                'name' => $arguments['name'],
+                'status' => 'draft',
+                'channel' => $template->channel,
+                'segment_id' => $segment->id,
+                'template_id' => $template->id,
+                'channel_id' => $channel->id,
+                ...$snapshot,
+            ]);
+            if ($abTest !== null) {
+                $this->applyAbTest($broadcast, $abTest);
+            }
+
+            return $broadcast;
+        });
 
         Audit::record($context, 'broadcast.drafted', $broadcast, "Drafted {$broadcast->channel} broadcast \"{$broadcast->name}\" to segment \"{$segment->name}\".");
 
@@ -110,6 +125,7 @@ class CreateBroadcastDraft extends Tool
                 'delivery_channel' => $channel->only('id', 'name', 'driver'),
             ],
             'audience_estimate' => $this->audience->estimate($broadcast->load('segment', 'channelConfiguration')),
+            'ab_test' => $this->abTestSummary($broadcast, $context),
             'url' => $context->url('broadcasts.edit', $broadcast),
         ];
     }
