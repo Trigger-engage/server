@@ -29,8 +29,10 @@ class GetBroadcast extends Tool
         return 'One broadcast\'s delivery report: its content, audience, outcome counts (sent, skipped, failed, still '
             .'pending), every distinct skip or failure reason with how many people it hit, and a sample of the people '
             .'who were skipped or failed. A draft shows its pre-send audience estimate instead. Under an A/B test, '
-            .'ab_test lists each version with its sends, opens, clicks and rates, and which version leads; with a test '
-            .'group, ab_test.test_group says how many are held for the winner and which version went to them.';
+            .'ab_test lists each version with its sends, opens, clicks, unsubscribes, goal conversions and rates, which '
+            .'version leads, and a verdict: too_early, not_clear or clear (95%+ confidence); with a test group, '
+            .'ab_test.test_group says how many are held for the winner and which version went to them. goal counts '
+            .'the people who did the goal event within its window.';
     }
 
     public function properties(): array
@@ -87,6 +89,9 @@ class GetBroadcast extends Tool
                 'total' => (int) $counts->sum(),
             ],
             'ab_test' => $this->abTest($broadcast, $context),
+            'goal' => $broadcast->isEditable()
+                ? ($broadcast->hasGoal() ? ['event' => $broadcast->goalEvent?->name, 'window_days' => $broadcast->goal_window_days] : null)
+                : $this->variants->goal($broadcast),
             'reasons' => $broadcast->recipients()
                 ->whereIn('status', ['skipped', 'failed'])
                 ->selectRaw('status, error, count(*) as total')

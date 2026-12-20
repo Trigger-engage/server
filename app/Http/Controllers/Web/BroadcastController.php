@@ -8,6 +8,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use TriggerEngage\Server\Engine\Channels\EmailChannel;
 use TriggerEngage\Server\Engine\EmailLayoutRenderer;
 use TriggerEngage\Server\Engine\TemplateRenderer;
 use TriggerEngage\Server\Http\Controllers\Concerns\EditsMessageContent;
@@ -89,7 +90,7 @@ class BroadcastController extends Controller
     {
         $workspace = $request->attributes->get('workspace');
         abort_unless($broadcast->workspace_id === $workspace->id, 404);
-        $broadcast->load('segment:id,name', 'template:id,name', 'channelConfiguration:id,name,driver', 'variants');
+        $broadcast->load('segment:id,name', 'template:id,name', 'channelConfiguration:id,name,driver', 'variants', 'goalEvent:id,name');
         $broadcast->settings = $broadcast->channel === 'email'
             ? array_merge($this->layouts->normalizeSettings($broadcast->settings, $workspace), $this->deliverySettings($broadcast->settings, 'email'))
             : $broadcast->settings;
@@ -110,7 +111,14 @@ class BroadcastController extends Controller
                 'ab_test_percent' => $broadcast->ab_test_percent,
                 'ab_winner_after_hours' => $broadcast->ab_winner_after_hours,
                 'variants' => $broadcast->variants->map(fn ($variant) => $variant->only('key', 'weight', 'subject', 'preheader', 'body'))->values(),
+                'goal_event_id' => $broadcast->goal_event_id,
+                'goal_window_days' => $broadcast->goal_window_days ?? 7,
+                // Recent rates for this channel, so the A/B panel can say how
+                // big a gap this audience can pick up before anyone sends.
+                'baselines' => $broadcast->isEditable() ? app(BroadcastVariants::class)->baselines($broadcast) : null,
             ],
+            'events' => $workspace->events()->orderBy('name')->get(['id', 'name']),
+            'goalWindows' => Broadcast::GOAL_WINDOWS,
             'preview' => $this->renderPreview($broadcast->messageTemplate()),
             'defaultSettings' => $this->layouts->brandFor($workspace),
             'topics' => $workspace->subscriptionTopics()->orderBy('name')->get(['id', 'key', 'name']),
@@ -140,19 +148,28 @@ class BroadcastController extends Controller
             'ab_test_percent' => ['nullable', 'integer', 'min:1', 'max:99'],
             // Send the leader to the rest this many hours after sending (a week at most).
             'ab_winner_after_hours' => ['nullable', 'integer', 'min:1', 'max:168'],
+            'goal_event_id' => ['nullable', 'integer', Rule::exists('events', 'id')->where('workspace_id', $workspace->id)],
+            'goal_window_days' => ['nullable', 'integer', Rule::in(Broadcast::GOAL_WINDOWS)],
         ]);
         $variants = $data['variants'] ?? null;
         $metric = $data['ab_metric'] ?? null;
         $testPercent = isset($data['ab_test_percent']) ? (int) $data['ab_test_percent'] : null;
         $winnerAfterHours = isset($data['ab_winner_after_hours']) ? (int) $data['ab_winner_after_hours'] : null;
-        unset($data['variants'], $data['ab_metric'], $data['ab_test_percent'], $data['ab_winner_after_hours']);
+        $goal = $request->has('goal_event_id') ? [
+            'goal_event_id' => $data['goal_event_id'] ?? null,
+            'goal_window_days' => filled($data['goal_event_id'] ?? null) ? ($data['goal_window_days'] ?? 7) : null,
+        ] : [];
+        if ($metric === 'converted' && $request->has('goal_event_id') && blank($goal['goal_event_id'])) {
+            throw ValidationException::withMessages(['ab_metric' => 'Choose a goal first, or pick the leader by opens or clicks.']);
+        }
+        unset($data['variants'], $data['ab_metric'], $data['ab_test_percent'], $data['ab_winner_after_hours'], $data['goal_event_id'], $data['goal_window_days']);
         $data['channel'] = $broadcast->channel;
         $this->validateLiquid($data);
         foreach (array_slice($variants ?? [], 1, null, true) as $index => $variant) {
             $this->validateVariantLiquid($data, $variant, $index);
         }
 
-        $broadcast->update($this->normalizedContent($data, $workspace));
+        $broadcast->update([...$this->normalizedContent($data, $workspace), ...$goal]);
         if ($variants !== null) {
             app(BroadcastVariants::class)->sync($broadcast, $variants, $metric, $testPercent, $winnerAfterHours);
         }
@@ -172,6 +189,46 @@ class BroadcastController extends Controller
 
         return redirect()->route('engage.broadcasts.show', $broadcast)
             ->with('success', "Broadcast queued for {$count} recipients.");
+    }
+
+    /**
+     * Email one version of a draft to an address the person types, with
+     * "[Test]" in the subject and the sample preview profile filled in. Email
+     * only: an SMS or push test would need a real person's phone or device.
+     */
+    public function sendTest(Request $request, Broadcast $broadcast, EmailChannel $email): RedirectResponse
+    {
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($broadcast->workspace_id === $workspace->id, 404);
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'variant' => ['nullable', Rule::in(BroadcastVariant::KEYS)],
+        ]);
+
+        if ($broadcast->channel !== 'email') {
+            throw ValidationException::withMessages(['test' => 'Test sends are for email broadcasts. Use the preview to check SMS and push.']);
+        }
+
+        $broadcast->load('variants', 'channelConfiguration');
+        $variant = $data['variant'] ?? null;
+        if ($variant && $variant !== 'A' && ! $broadcast->variants->contains('key', $variant)) {
+            throw ValidationException::withMessages(['test' => "This broadcast has no version {$variant}."]);
+        }
+
+        $template = $broadcast->messageTemplate($variant);
+        $template->setRelation('workspace', $workspace);
+        $sample = config('email_templates.preview_context', []);
+
+        try {
+            $email->sendTest($broadcast->channelConfiguration, $template, ['person' => $sample['person'] ?? [], 'event' => $sample['event'] ?? []], $data['email']);
+        } catch (\Throwable $exception) {
+            report($exception);
+            throw ValidationException::withMessages(['test' => 'The email provider refused the test: '.$exception->getMessage()]);
+        }
+
+        $label = $broadcast->variants->count() >= 2 ? 'Version '.($variant ?? 'A') : 'A test';
+
+        return back()->with('success', "{$label} is on its way to {$data['email']}. It has [Test] in the subject.");
     }
 
     /**
@@ -215,7 +272,8 @@ class BroadcastController extends Controller
                 'held' => (int) ($counts['held'] ?? 0),
                 'total' => (int) $counts->sum(),
             ],
-            'abTest' => app(BroadcastVariants::class)->results($broadcast),
+            'abTest' => app(BroadcastVariants::class)->results($broadcast->loadMissing('goalEvent')),
+            'goal' => app(BroadcastVariants::class)->goal($broadcast),
             // One row per distinct outcome, so a crash that hit 200 people reads
             // as one line, not 200. Totals int-cast (MySQL can stringify raw
             // aggregates) and secondary-ordered so ties don't shuffle on reload.

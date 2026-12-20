@@ -14,6 +14,7 @@ class Message extends Model
         'pending_receipts' => 'array',
         'sent_at' => 'datetime',
         'delivered_at' => 'datetime',
+        'unsubscribed_at' => 'datetime',
         'opened_at' => 'datetime',
         'clicked_at' => 'datetime',
         'bounced_at' => 'datetime',

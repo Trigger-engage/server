@@ -24,7 +24,7 @@ function query(filters, changes = {}) {
 export default function Index({ workspace, messages, counts, filters, scope, automations, broadcasts }) {
     const [search, setSearch] = useState(filters.search ?? '');
     const visit = (changes) => router.get(engagePath('messages'), query(filters, changes), { preserveState: true, preserveScroll: true, replace: true });
-    const scopeLabel = scope.person ? `to ${scope.person.external_id}` : scope.automation ? `from “${scope.automation.name}”` : scope.broadcast ? `from the “${scope.broadcast.name}” broadcast` : null;
+    const scopeLabel = scope.person ? `to ${scope.person.external_id}` : scope.automation ? `from “${scope.automation.name}”` : scope.broadcast ? `from ${filters.variant ? `version ${filters.variant} of ` : ''}the “${scope.broadcast.name}” broadcast` : null;
     const filtered = Object.values(query(filters)).length > 0;
 
     return <Layout title="Messages" workspace={workspace}>
@@ -36,8 +36,8 @@ export default function Index({ workspace, messages, counts, filters, scope, aut
                     <input type="search" className={inputClass} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Address, subject or person id" />
                 </label>
                 <Select label="Channel" value={filters.channel} onChange={(channel) => visit({ channel })} options={[['', 'All channels'], ['email', 'Email'], ['sms', 'SMS'], ['push', 'Push']]} />
-                <Select label="Automation" value={filters.automation ?? ''} onChange={(automation) => visit({ automation, broadcast: '' })} options={[['', 'Any automation'], ...automations.map((item) => [String(item.id), item.name])]} />
-                <Select label="Broadcast" value={filters.broadcast ?? ''} onChange={(broadcast) => visit({ broadcast, automation: '' })} options={[['', 'Any broadcast'], ...broadcasts.map((item) => [String(item.id), item.name])]} />
+                <Select label="Automation" value={filters.automation ?? ''} onChange={(automation) => visit({ automation, broadcast: '', variant: '' })} options={[['', 'Any automation'], ...automations.map((item) => [String(item.id), item.name])]} />
+                <Select label="Broadcast" value={filters.broadcast ?? ''} onChange={(broadcast) => visit({ broadcast, automation: '', variant: '' })} options={[['', 'Any broadcast'], ...broadcasts.map((item) => [String(item.id), item.name])]} />
                 <Select label="Sent" value={filters.days ?? ''} onChange={(days) => visit({ days })} options={PERIODS} />
             </form>
 

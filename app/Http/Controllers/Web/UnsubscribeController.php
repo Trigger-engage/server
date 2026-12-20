@@ -72,6 +72,10 @@ class UnsubscribeController extends Controller
             $this->subscriptions->setChannel($message->person, $message->channel, $subscribed, $source);
         }
 
+        // Remember which message did it, so broadcast results can count the
+        // unsubscribes each version caused. Undo clears it again.
+        $message->update(['unsubscribed_at' => $subscribed ? null : ($message->unsubscribed_at ?? now())]);
+
         return $scope;
     }
 

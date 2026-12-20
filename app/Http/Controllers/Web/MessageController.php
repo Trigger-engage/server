@@ -41,6 +41,9 @@ class MessageController extends Controller
             'person' => $request->integer('person') ?: null,
             'automation' => $request->integer('automation') ?: null,
             'broadcast' => $request->integer('broadcast') ?: null,
+            // One version of an A/B-tested broadcast; ignored without one.
+            'variant' => $request->integer('broadcast') && in_array($request->string('variant')->toString(), ['A', 'B', 'C', 'D'], true)
+                ? $request->string('variant')->toString() : null,
             'days' => in_array($days, self::DAY_FILTERS, true) ? $days : null,
         ];
 
@@ -116,6 +119,7 @@ class MessageController extends Controller
             ))
             ->when($filters['broadcast'], fn ($query, $broadcast) => $query->whereHas(
                 'broadcastRecipient', fn ($recipient) => $recipient->where('broadcast_id', $broadcast)
+                    ->when($filters['variant'] ?? null, fn ($recipient, $variant) => $recipient->where('variant', $variant))
             ))
             ->when($filters['days'], fn ($query, $days) => $query->where('created_at', '>=', now()->subDays($days)))
             ->when($filters['search'] !== '', function ($query) use ($filters) {

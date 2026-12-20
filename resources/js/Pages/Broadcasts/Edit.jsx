@@ -1,4 +1,4 @@
-import { Link, router, useForm } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import Layout, { FieldError, StatusBadge, buttonClass, inputClass, panelClass, secondaryButtonClass } from '../../components/Layout';
 import MessageComposer from '../../components/MessageComposer';
@@ -6,7 +6,7 @@ import SubscriptionTopicField from '../../components/SubscriptionTopicField';
 import { engagePath } from '../../lib/engagePath';
 import { sendConfirmText } from '../../lib/broadcastCopy';
 
-export default function EditBroadcast({ workspace, broadcast, preview, defaultSettings, topics = [] }) {
+export default function EditBroadcast({ workspace, broadcast, preview, defaultSettings, topics = [], events = [], goalWindows = [1, 3, 7, 14, 30] }) {
     const editable = broadcast.editable;
     const form = useForm({
         name: broadcast.name,
@@ -23,6 +23,15 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
         ab_metric: broadcast.ab_metric ?? (broadcast.channel === 'email' ? 'opened' : 'clicked'),
         ab_test_percent: broadcast.ab_test_percent ?? null,
         ab_winner_after_hours: broadcast.ab_winner_after_hours ?? null,
+        goal_event_id: broadcast.goal_event_id ?? null,
+        goal_window_days: broadcast.goal_window_days ?? 7,
+    });
+    const setGoal = (eventId) => form.setData({
+        ...form.data,
+        goal_event_id: eventId,
+        // A goal is the best way to pick a winner, so choosing one switches the
+        // test to it; dropping the goal falls back to the channel's default.
+        ab_metric: eventId ? 'converted' : (form.data.ab_metric === 'converted' ? (broadcast.channel === 'email' ? 'opened' : 'clicked') : form.data.ab_metric),
     });
 
     // Which version the composer is showing. 0 is version A, the broadcast's
@@ -86,12 +95,13 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
                 defaultSettings={defaultSettings}
                 initialPreview={preview}
                 disabled={!editable}
-                leading={<>{audience}<AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} active={active} setActive={setActive} editable={editable} errors={form.errors}
+                leading={<>{audience}<GoalPanel events={events} windows={goalWindows} eventId={form.data.goal_event_id} windowDays={form.data.goal_window_days} onEvent={setGoal} onWindow={(days) => form.setData('goal_window_days', days)} error={form.errors.goal_event_id || form.errors.goal_window_days} /><AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} hasGoal={Boolean(form.data.goal_event_id)} audience={broadcast.audience} baselines={broadcast.baselines} active={active} setActive={setActive} editable={editable} errors={form.errors}
                     onChange={(next) => { form.setData('variants', next); if (active >= next.length) setActive(Math.max(0, next.length - 1)); }}
                     onMetricChange={(value) => form.setData('ab_metric', value)}
                     testPercent={form.data.ab_test_percent} winnerAfterHours={form.data.ab_winner_after_hours} audienceTotal={broadcast.audience?.total ?? null}
                     onTestGroupChange={(percent, hours) => form.setData({ ...form.data, ab_test_percent: percent, ab_winner_after_hours: hours })} /></>}
                 footer={({ previewError }) => editable ? <>
+                    {broadcast.channel === 'email' && <TestSend broadcast={broadcast} variants={variants} active={active} disabled={form.processing || Boolean(previewError)} saveFirst={(then) => form.put(engagePath(`broadcasts/${broadcast.id}`), { preserveScroll: true, onSuccess: then })} />}
                     <FieldError message={form.errors.broadcast || Object.values(form.errors)[0] || previewError} />
                     <div className="flex flex-wrap justify-end gap-3">
                         <button type="submit" className={secondaryButtonClass} disabled={form.processing || Boolean(previewError)}>{form.processing ? 'Saving…' : 'Save draft'}</button>
@@ -105,7 +115,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
 
 const KEYS = ['A', 'B', 'C', 'D'];
 
-function AbTestPanel({ channel, variants, metric, active, setActive, editable, errors, onChange, onMetricChange, testPercent, winnerAfterHours, audienceTotal, onTestGroupChange }) {
+function AbTestPanel({ channel, variants, metric, hasGoal, audience, baselines, active, setActive, editable, errors, onChange, onMetricChange, testPercent, winnerAfterHours, audienceTotal, onTestGroupChange }) {
     const testing = variants.length >= 2;
     const total = variants.reduce((sum, variant) => sum + (Number(variant.weight) || 0), 0) || 1;
     const share = (variant) => Math.round(((Number(variant.weight) || 0) / total) * 100);
@@ -113,7 +123,7 @@ function AbTestPanel({ channel, variants, metric, active, setActive, editable, e
     const remove = (index) => onChange(variants.filter((_, i) => i !== index));
     const setWeight = (index, weight) => onChange(variants.map((variant, i) => (i === index ? { ...variant, weight } : variant)));
     const variantError = Object.entries(errors).find(([field]) => field.startsWith('variants'))?.[1];
-    const thing = channel === 'email' ? 'subject line' : 'message';
+    const thing = channel === 'email' ? 'subject line' : channel === 'push' ? 'notification' : 'message';
 
     if (!testing) {
         if (!editable) return null;
@@ -129,7 +139,7 @@ function AbTestPanel({ channel, variants, metric, active, setActive, editable, e
         <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h2 className="text-lg font-semibold">A/B test</h2><p className="mt-1 text-sm text-slate-500">Each person gets one version. Pick a version to edit it below. Layout, brand and sender are shared by all of them.</p></div>
             <div className="flex items-end gap-4">
-                <label className="text-xs font-medium uppercase tracking-wider text-slate-400">Leader is picked by<select className={`${inputClass} max-w-44`} value={metric} onChange={(e) => onMetricChange(e.target.value)}><option value="opened">Open rate</option><option value="clicked">Click rate</option></select></label>
+                <label className="text-xs font-medium uppercase tracking-wider text-slate-400">Leader is picked by<select className={`${inputClass} max-w-44`} value={metric} onChange={(e) => onMetricChange(e.target.value)}><option value="opened">Open rate</option><option value="clicked">Click rate</option><option value="converted" disabled={!hasGoal}>{hasGoal ? 'Goal conversions' : 'Goal conversions (set a goal)'}</option></select></label>
                 {editable && <button type="button" onClick={() => onChange([])} className="pb-2 text-xs text-slate-500 hover:text-rose-300">Turn off test</button>}
             </div>
         </div>
@@ -143,6 +153,8 @@ function AbTestPanel({ channel, variants, metric, active, setActive, editable, e
                 {index > 0 && <p className="mt-2 text-[11px] text-slate-500">Starts as version A. Change only what you're testing.</p>}
             </div>)}
         </div>
+        {metric === 'opened' && channel === 'email' && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-5 text-amber-100">Apple Mail opens emails on its own, so open rates run high and can blur a real difference. Clicks, or a goal, are a truer signal.</p>}
+        <GapHint variants={variants} metric={metric} audience={audience} baselines={baselines} testPercent={testPercent} />
         {editable && variants.length < 4 && <button type="button" className={`${secondaryButtonClass} mt-4`} onClick={add}>Add version {KEYS[variants.length]}</button>}
         <TestGroupSettings channel={channel} versions={variants.length} percent={testPercent} hours={winnerAfterHours} audienceTotal={audienceTotal} editable={editable} onChange={onTestGroupChange} />
         <FieldError message={variantError || errors.ab_test_percent || errors.ab_winner_after_hours} />
@@ -193,6 +205,65 @@ function TestGroupSettings({ channel, versions, percent, hours, audienceTotal, e
                 ? 'If no version is ahead by then, nothing goes out on its own. You pick the winner on the delivery report.'
                 : 'You pick the winner on the delivery report, whenever you are ready.'}</p>
         </div>}
+    </div>;
+}
+
+const METRIC_NAMES = { opened: 'open rate', clicked: 'click rate', converted: 'goal conversion rate' };
+
+// Before a send, how big a gap this audience can pick up: the smallest
+// difference a test detects at 95% confidence and 80% power, from the
+// workspace's own recent rate (or a typical one). It tells people when a
+// test on a small list can only find a big difference.
+function GapHint({ variants, metric, audience, baselines, testPercent }) {
+    if (!audience || !baselines || metric === 'converted' || variants.length < 2) return null;
+    const total = variants.reduce((sum, variant) => sum + (Number(variant.weight) || 0), 0) || 1;
+    const smallest = Math.min(...variants.map((variant) => (Number(variant.weight) || 0) / total));
+    // With a test group, only that share is split between the versions.
+    const tested = testPercent ? Math.round((audience.sendable * Number(testPercent)) / 100) : audience.sendable;
+    const perVersion = Math.floor(tested * smallest);
+    const base = baselines[metric] ?? 0;
+    if (perVersion < 1 || base <= 0) return null;
+    const gap = Math.min(100, (1.96 + 0.84) * Math.sqrt((2 * base * (1 - base)) / perVersion) * 100);
+    const name = METRIC_NAMES[metric];
+    const basis = baselines.source === 'history' ? `Your recent ${name} is ${(base * 100).toFixed(1)}%` : `A typical ${name} is about ${(base * 100).toFixed(0)}%`;
+    return <p className="mt-4 text-xs leading-5 text-slate-400">The smallest version reaches about {perVersion.toLocaleString()} {perVersion === 1 ? 'person' : 'people'}, so this test can reliably pick up a gap of {gap.toFixed(gap < 10 ? 1 : 0)} points in {name} or more. {basis}.{gap >= (base * 100) && ' On a list this size, only a big difference will show. A larger segment would tell you more.'}</p>;
+}
+
+function GoalPanel({ events, windows, eventId, windowDays, onEvent, onWindow, error }) {
+    return <section className={panelClass}>
+        <h2 className="text-lg font-semibold">Goal</h2>
+        <p className="mt-1 text-sm text-slate-500">What should people do after this lands? Pick the event that means it worked, like booking a session, and the report counts who did it.</p>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <label className="block text-xs font-medium uppercase tracking-wider text-slate-400">Event<select className={inputClass} value={eventId ?? ''} onChange={(e) => onEvent(e.target.value ? Number(e.target.value) : null)}><option value="">No goal</option>{events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}</select></label>
+            <label className="block text-xs font-medium uppercase tracking-wider text-slate-400">Counts if they do it within<select className={inputClass} value={windowDays ?? 7} disabled={!eventId} onChange={(e) => onWindow(Number(e.target.value))}>{windows.map((days) => <option key={days} value={days}>{days} {days === 1 ? 'day' : 'days'}</option>)}</select></label>
+        </div>
+        {events.length === 0 && <p className="mt-3 text-xs text-slate-500">No events have been tracked yet. Once your app sends one, it shows up here.</p>}
+        <FieldError message={error} />
+    </section>;
+}
+
+function TestSend({ broadcast, variants, active, disabled, saveFirst }) {
+    const [email, setEmail] = useState(() => window.localStorage?.getItem('te.testEmail') ?? '');
+    const [version, setVersion] = useState(null);
+    const [sending, setSending] = useState(false);
+    const error = usePage().props.errors?.test || usePage().props.errors?.email;
+    const testing = variants.length >= 2;
+    const chosen = testing ? (version ?? KEYS[active] ?? 'A') : null;
+    const send = () => {
+        if (!email) return;
+        window.localStorage?.setItem('te.testEmail', email);
+        setSending(true);
+        saveFirst(() => router.post(engagePath(`broadcasts/${broadcast.id}/test`), { email, variant: chosen }, { preserveScroll: true, onFinish: () => setSending(false) }));
+    };
+    return <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
+        <div className="text-sm font-medium text-slate-200">Send a test</div>
+        <p className="mt-1 text-xs text-slate-500">See it in a real inbox before anyone else does. It saves your edits first, and the sample profile fills in the {'{{ person }}'} fields.</p>
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="block min-w-56 flex-1 text-xs font-medium uppercase tracking-wider text-slate-400">Send to<input type="email" className={inputClass} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" /></label>
+            {testing && <label className="block text-xs font-medium uppercase tracking-wider text-slate-400">Version<select className={inputClass} value={chosen} onChange={(e) => setVersion(e.target.value)}>{variants.map((_, index) => <option key={KEYS[index]} value={KEYS[index]}>Version {KEYS[index]}</option>)}</select></label>}
+            <button type="button" className={secondaryButtonClass} disabled={disabled || sending || !email} onClick={send}>{sending ? 'Sending…' : 'Send test'}</button>
+        </div>
+        <FieldError message={error} />
     </div>;
 }
 

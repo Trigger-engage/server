@@ -619,3 +619,15 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 - `send_broadcast`'s preview shows the split and how the winner is picked. Its fingerprint now covers the version rows and test settings, since editing a version doesn't touch `broadcasts.updated_at`.
 - Live tool `send_broadcast_winner` (broadcast_id, optional version): preview of who's waiting, each version's test results and the chosen version's content, then `BroadcastSender::sendWinner()` on the confirmed call. Defaults to the leader and refuses when there is none unless a version is named. The fingerprint includes the chosen version, so a leader change after the preview voids a "send the leader" confirmation.
 - 7 feature tests (`McpBroadcastAbTestTest`).
+
+## Broadcast A/B: goals, confidence, unsubscribes, test sends (v0.2.0)
+
+- **Goals.** `broadcasts.goal_event_id` + `goal_window_days` (1/3/7/14/30). Conversions = sent recipients with an occurrence of the event between `started_at` and `started_at + window` (one window per broadcast, so it is fair across versions and the SQL stays portable). Shown per version, or as one line on an untested broadcast's report. `ab_metric` gains `converted`, the default once a goal is set.
+- **Confidence.** `BroadcastVariants::results()` adds `verdict` (`too_early` under 30 sends per version or no results, `not_clear` under 95%, `clear`) and `confidence`, from a two-proportion z-test of leader vs runner-up. The composer estimates the smallest detectable gap (95%/80%) from the workspace's 90-day rate for the channel (`baselines()`, typical rates under 200 sends).
+- **Open-rate note.** Picking open rate for email shows that Apple Mail inflates opens.
+- **Unsubscribes.** `messages.unsubscribed_at`, set by the unsubscribe page (cleared on undo) and by provider `unsubscribed` webhooks. Counted per version.
+- **Test sends.** `POST broadcasts/{broadcast}/test` emails one version to a typed address, `[Test]` subject, sample profile. Email only.
+- **Message filter.** `/messages?broadcast=<id>&variant=B`; each version card links to it.
+- **Push titles.** The composer shows "Notification title" for push (the push channel already sent `subject` as the heading but nothing let anyone set it), and the preview shows it.
+- **MCP.** `update_broadcast_draft` takes `goal_event` and `goal_window_days`, and `ab_test.leader_by` accepts `converted`; `send_test` takes `variant`; `get_broadcast` returns `goal` and the verdict.
+- Needs `php artisan migrate` (`2026_12_19_000024`). 8 feature tests (`BroadcastAbInsightsTest`).
