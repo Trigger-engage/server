@@ -13,6 +13,10 @@ class HandleInertiaRequests extends Middleware
     {
         return [
             ...parent::share($request),
+            'backLink' => filled(config('trigger-engage-server.back_link.url')) ? [
+                'url' => (string) config('trigger-engage-server.back_link.url'),
+                'label' => (string) (config('trigger-engage-server.back_link.label') ?: 'your app'),
+            ] : null,
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
                 'error' => fn () => $request->session()->get('error'),

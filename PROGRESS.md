@@ -631,3 +631,7 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 - **Push titles.** The composer shows "Notification title" for push (the push channel already sent `subject` as the heading but nothing let anyone set it), and the preview shows it.
 - **MCP.** `update_broadcast_draft` takes `goal_event` and `goal_window_days`, and `ab_test.leader_by` accepts `converted`; `send_test` takes `variant`; `get_broadcast` returns `goal` and the verdict.
 - Needs `php artisan migrate` (`2026_12_19_000024`). 8 feature tests (`BroadcastAbInsightsTest`).
+
+## A link back to the host app (v0.2.0)
+
+- New `back_link` setting (`url`, `label`; env `TRIGGER_ENGAGE_BACK_URL`, `TRIGGER_ENGAGE_BACK_LABEL`). With a url, the sidebar shows "Back to {label}" above the navigation, as a full page load out of the dashboard. Shared to every page as `backLink`. Off when no url is set. 1 feature test (`BackLinkTest`).

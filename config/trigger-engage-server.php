@@ -53,6 +53,14 @@ return [
         'live' => (bool) env('TRIGGER_ENGAGE_MCP_LIVE', false),
     ],
 
+    // A link at the top of the dashboard's sidebar back to the app that
+    // embeds it, e.g. ['url' => '/admin', 'label' => 'admin panel'] shows
+    // "Back to admin panel". No url, no link.
+    'back_link' => [
+        'url' => env('TRIGGER_ENGAGE_BACK_URL'),
+        'label' => env('TRIGGER_ENGAGE_BACK_LABEL', 'your app'),
+    ],
+
     'assets_build_directory' => env('TRIGGER_ENGAGE_ASSET_DIRECTORY', $embedded ? 'vendor/trigger-engage/build' : 'build'),
 
     // A run is `running` only while a worker walks it. One still `running`

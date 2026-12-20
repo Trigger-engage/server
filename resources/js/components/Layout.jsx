@@ -20,7 +20,7 @@ const navigation = [
 ];
 
 export default function Layout({ title, workspace, children }) {
-    const { flash } = usePage().props;
+    const { flash, backLink } = usePage().props;
     const url = usePage().url.split('?')[0];
     const [mobileOpen, setMobileOpen] = useState(false);
     const active = (item) => item.exact ? url === item.href : url === item.href || url.startsWith(`${item.href}/`);
@@ -38,6 +38,7 @@ export default function Layout({ title, workspace, children }) {
             </div>
 
             <nav className="flex-1 overflow-y-auto px-3 py-5">
+                {backLink && <a href={backLink.url} className="mb-5 flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-slate-400 transition hover:bg-white/[0.04] hover:text-slate-100"><span aria-hidden="true">←</span>Back to {backLink.label}</a>}
                 <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-600">Workspace</p>
                 <div className="space-y-1">{navigation.map((item) => <Link key={item.href} href={item.href} onClick={() => setMobileOpen(false)} className={`group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${active(item) ? 'bg-emerald-400/10 text-emerald-300 ring-1 ring-inset ring-emerald-400/10' : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'}`}><NavIcon name={item.icon} active={active(item)} /><span>{item.label}</span>{active(item) && <span className="ml-auto size-1.5 rounded-full bg-emerald-400" />}</Link>)}</div>
             </nav>
