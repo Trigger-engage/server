@@ -16,9 +16,10 @@ use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Template;
-use TriggerEngage\Server\Services\BroadcastTemplates;
 use TriggerEngage\Server\Services\BroadcastAudience;
 use TriggerEngage\Server\Services\BroadcastSender;
+use TriggerEngage\Server\Services\BroadcastTemplates;
+use TriggerEngage\Server\Services\BroadcastVariants;
 
 class BroadcastController extends Controller
 {
@@ -47,7 +48,7 @@ class BroadcastController extends Controller
             'templates' => $workspace->templates()->orderByDesc('is_default')->orderBy('name')->get(['id', 'name', 'channel', 'subject', 'is_default']),
             'channels' => $workspace->channels()->orderByDesc('is_default')->orderBy('name')->get(['id', 'name', 'type', 'driver']),
             'broadcasts' => $workspace->broadcasts()->with('segment:id,name', 'template:id,name', 'channelConfiguration:id,name,driver')->withCount([
-                'recipients', 'recipients as sent_count' => fn ($query) => $query->where('status', 'sent'),
+                'recipients', 'variants', 'recipients as sent_count' => fn ($query) => $query->where('status', 'sent'),
                 'recipients as skipped_count' => fn ($query) => $query->where('status', 'skipped'),
                 'recipients as failed_count' => fn ($query) => $query->where('status', 'failed'),
             ])->latest()->get()->map(fn (Broadcast $broadcast) => [
@@ -86,7 +87,7 @@ class BroadcastController extends Controller
     {
         $workspace = $request->attributes->get('workspace');
         abort_unless($broadcast->workspace_id === $workspace->id, 404);
-        $broadcast->load('segment:id,name', 'template:id,name', 'channelConfiguration:id,name,driver');
+        $broadcast->load('segment:id,name', 'template:id,name', 'channelConfiguration:id,name,driver', 'variants');
         $broadcast->settings = $broadcast->channel === 'email'
             ? array_merge($this->layouts->normalizeSettings($broadcast->settings, $workspace), $this->deliverySettings($broadcast->settings, 'email'))
             : $broadcast->settings;
@@ -103,6 +104,8 @@ class BroadcastController extends Controller
                 'template' => $broadcast->template?->only('id', 'name'),
                 'delivery_channel' => $broadcast->channelConfiguration?->only('id', 'name', 'driver'),
                 'audience' => $broadcast->isEditable() ? $this->audiencePreview($broadcast) : null,
+                'ab_metric' => $broadcast->abMetric(),
+                'variants' => $broadcast->variants->map(fn ($variant) => $variant->only('key', 'weight', 'subject', 'preheader', 'body'))->values(),
             ],
             'preview' => $this->renderPreview($broadcast->messageTemplate()),
             'defaultSettings' => $this->layouts->brandFor($workspace),
@@ -120,12 +123,32 @@ class BroadcastController extends Controller
         $data = $request->validate([
             ...$this->contentRules(),
             'subscription_topic_id' => $this->topicRule($workspace->id),
+            // An A/B test: versions in order, A first. A takes its content from
+            // the fields above; B–D send what they set and A's for the rest.
+            'variants' => ['sometimes', 'array', 'max:4'],
+            'variants.*.weight' => ['required', 'integer', 'min:1', 'max:100'],
+            'variants.*.subject' => ['nullable', 'string', 'max:255'],
+            'variants.*.preheader' => ['nullable', 'string', 'max:255'],
+            'variants.*.body' => ['nullable', 'string', 'max:200000'],
+            'ab_metric' => ['nullable', Rule::in(BroadcastVariants::METRICS)],
         ]);
+        $variants = $data['variants'] ?? null;
+        $metric = $data['ab_metric'] ?? null;
+        unset($data['variants'], $data['ab_metric']);
         $data['channel'] = $broadcast->channel;
         $this->validateLiquid($data);
-        $broadcast->update($this->normalizedContent($data, $workspace));
+        foreach (array_slice($variants ?? [], 1, null, true) as $index => $variant) {
+            $this->validateVariantLiquid($data, $variant, $index);
+        }
 
-        return back()->with('success', 'Broadcast saved. It will send with this content.');
+        $broadcast->update($this->normalizedContent($data, $workspace));
+        if ($variants !== null) {
+            app(BroadcastVariants::class)->sync($broadcast, $variants, $metric);
+        }
+
+        return back()->with('success', count($variants ?? []) >= 2
+            ? 'Broadcast saved. Each version will go to its share of the audience.'
+            : 'Broadcast saved. It will send with this content.');
     }
 
     public function send(Request $request, Broadcast $broadcast, BroadcastSender $sender): RedirectResponse
@@ -155,7 +178,7 @@ class BroadcastController extends Controller
             return redirect()->route('engage.broadcasts.edit', $broadcast);
         }
 
-        $broadcast->load('segment:id,name', 'template:id,name', 'channelConfiguration:id,name,driver');
+        $broadcast->load('segment:id,name', 'template:id,name', 'channelConfiguration:id,name,driver', 'variants');
 
         $counts = $broadcast->recipients()
             ->selectRaw('status, count(*) as total')
@@ -178,6 +201,7 @@ class BroadcastController extends Controller
                 'pending' => (int) (($counts['queued'] ?? 0) + ($counts['sending'] ?? 0)),
                 'total' => (int) $counts->sum(),
             ],
+            'abTest' => app(BroadcastVariants::class)->results($broadcast),
             // One row per distinct outcome, so a crash that hit 200 people reads
             // as one line, not 200. Totals int-cast (MySQL can stringify raw
             // aggregates) and secondary-ordered so ties don't shuffle on reload.
@@ -199,7 +223,7 @@ class BroadcastController extends Controller
                 ->orderBy('id')
                 ->paginate(50)->withQueryString()
                 ->through(fn (BroadcastRecipient $recipient) => [
-                    ...$recipient->only(['id', 'status', 'error', 'sent_at', 'message_id']),
+                    ...$recipient->only(['id', 'variant', 'status', 'error', 'sent_at', 'message_id']),
                     'person' => $recipient->person?->only('id', 'external_id', 'email', 'phone'),
                 ]),
             'filters' => ['status' => $status],
@@ -220,6 +244,31 @@ class BroadcastController extends Controller
         $count = $sender->retryFailed($broadcast);
 
         return back()->with('success', "Retrying {$count} failed ".str('recipient')->plural($count).'.');
+    }
+
+    /**
+     * A version's own subject, preheader and body must render too; the error
+     * lands on that version so the editor can point at it.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $variant
+     */
+    protected function validateVariantLiquid(array $data, array $variant, int $index): void
+    {
+        $merged = $data;
+        foreach (['subject', 'preheader', 'body'] as $field) {
+            if (filled($variant[$field] ?? null)) {
+                $merged[$field] = $variant[$field];
+            }
+        }
+
+        try {
+            $this->validateLiquid($merged);
+        } catch (ValidationException $exception) {
+            throw ValidationException::withMessages([
+                "variants.{$index}.body" => 'Version '.(['A', 'B', 'C', 'D'][$index] ?? $index + 1).': '.collect($exception->errors())->flatten()->first(),
+            ]);
+        }
     }
 
     /** @return array{total: int, sendable: int, no_destination: int, suppressed: int, unsubscribed_from_topic: int} */

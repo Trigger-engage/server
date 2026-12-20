@@ -28,7 +28,7 @@ class SendBroadcastRecipient implements ShouldQueue
 
     public function handle(EmailChannel $email, SmsChannel $sms, PushChannel $push): void
     {
-        $recipient = BroadcastRecipient::query()->with(['person', 'broadcast.template', 'broadcast.channelConfiguration', 'broadcast.segment'])->find($this->recipientId);
+        $recipient = BroadcastRecipient::query()->with(['person', 'broadcast.template', 'broadcast.channelConfiguration', 'broadcast.segment', 'broadcast.variants'])->find($this->recipientId);
         if (! $recipient || ! in_array($recipient->status, ['queued', 'sending'], true)) {
             return;
         }
@@ -74,8 +74,8 @@ class SendBroadcastRecipient implements ShouldQueue
             'status' => 'queued',
         ]);
         $recipient->update(['message_id' => $message->id]);
-        $context = ['person' => $person->toContext(), 'broadcast' => ['id' => $broadcast->id, 'name' => $broadcast->name], 'segment' => ['id' => $broadcast->segment->public_id, 'name' => $broadcast->segment->name]];
-        $template = $broadcast->messageTemplate();
+        $context = ['person' => $person->toContext(), 'broadcast' => ['id' => $broadcast->id, 'name' => $broadcast->name, 'variant' => $recipient->variant], 'segment' => ['id' => $broadcast->segment->public_id, 'name' => $broadcast->segment->name]];
+        $template = $broadcast->messageTemplate($recipient->variant);
         $result = match ($broadcast->channel) {
             'sms' => $sms->send($broadcast->channelConfiguration, $template, $person, $context, null, $message),
             'push' => $push->send($broadcast->channelConfiguration, $template, $person, $context, null, $message),

@@ -25,8 +25,12 @@ class Broadcast extends Model
      * The effective message content for this broadcast: its own snapshot fields,
      * falling back to the linked template for anything not yet composed. Channels
      * render from this, so per-broadcast edits ship without mutating the template.
+     *
+     * Under an A/B test, $variant names the version to render: B–D lay their
+     * own subject, preheader and body over the broadcast's, and a field they
+     * leave blank keeps version A's.
      */
-    public function messageTemplate(): Template
+    public function messageTemplate(?string $variant = null): Template
     {
         $base = $this->template;
 
@@ -44,7 +48,31 @@ class Broadcast extends Model
         $template->from_address = $this->from_address ?: $base?->from_address;
         $template->subscription_topic_id = $this->subscription_topic_id;
 
+        $version = $variant && $variant !== 'A' ? $this->variants->firstWhere('key', $variant) : null;
+        if ($version) {
+            $template->subject = filled($version->subject) ? $version->subject : $template->subject;
+            $template->preheader = filled($version->preheader) ? $version->preheader : $template->preheader;
+            $template->body = filled($version->body) ? $version->body : $template->body;
+        }
+
         return $template;
+    }
+
+    /** An A/B test needs at least two versions; fewer means one message for everyone. */
+    public function isAbTest(): bool
+    {
+        return $this->variants->count() >= 2;
+    }
+
+    /** The rate that decides the leading version: opens for email, clicks elsewhere. */
+    public function abMetric(): string
+    {
+        return $this->ab_metric ?: ($this->channel === 'email' ? 'opened' : 'clicked');
+    }
+
+    public function variants(): HasMany
+    {
+        return $this->hasMany(BroadcastVariant::class)->orderBy('key');
     }
 
     public function workspace(): BelongsTo

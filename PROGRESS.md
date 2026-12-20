@@ -593,3 +593,12 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 
 - When Expo reports a token as DeviceNotRegistered, at send time or in the receipt poll, `PushChannel::forgetExpoToken()` now dispatches `TriggerEngage\Server\Events\ExpoPushTokenForgotten` with the person and the token.
 - An embedded host that keeps its own token list listens for it and deletes the token there. Without this, the host's next profile sync wrote the dead token back and every later push to that person failed on it again.
+
+## A/B tests on broadcasts (v0.2.0)
+
+- A draft broadcast can test 2–4 versions (`broadcast_variants`). Version A is the broadcast's own content and its row holds only a weight. B–D hold the subject, preheader and body they change, and blanks fall back to A's. Layout, brand, sender and audience are shared.
+- `BroadcastSender::send()` assigns versions with `Services\BroadcastVariants::assign()`: exact shares by largest remainder, people ordered by `crc32(person id | broadcast id)`. The version is stored on `broadcast_recipients.variant`, so a retry resends the same one. Liquid sees `{{ broadcast.variant }}`.
+- The composer has an A/B test panel (weights, version picker, leader by open or click rate, `broadcasts.ab_metric`). The delivery report shows sent, delivered, opened and clicked per version from the message tracking columns, plus a Version column. MCP `get_broadcast` returns `ab_test`.
+- Not built: holding part of the audience back and sending the winner to the rest later. MCP draft tools can't set versions yet.
+- Needs `php artisan migrate`. 6 feature tests (`BroadcastAbTestTest`).
+
