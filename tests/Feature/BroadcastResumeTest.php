@@ -2,9 +2,12 @@
 
 namespace Tests\Feature;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Date;
 use Tests\Concerns\BuildsWorkspaces;
 use Tests\TestCase;
 use TriggerEngage\Server\Jobs\SendBroadcastRecipient;
@@ -168,6 +171,40 @@ class BroadcastResumeTest extends TestCase
         // Re-dispatched once per idle window, not on every run.
         $this->artisan('engage:tick')->assertSuccessful();
         Bus::assertDispatchedTimes(SendBroadcastRecipient::class, 2);
+    }
+
+    /**
+     * Mytherapist.ng calls Date::use(CarbonImmutable::class), so now() is a
+     * CarbonImmutable there. A parameter typed Illuminate\Support\Carbon threw
+     * a TypeError on every tick, and the tick swallows it to keep its other
+     * work going: on production a 114-person broadcast sat at 0 sent.
+     */
+    public function test_the_tick_sends_and_settles_broadcasts_on_a_host_that_uses_immutable_dates(): void
+    {
+        Date::use(CarbonImmutable::class);
+
+        try {
+            [$workspace] = $this->makeWorkspace();
+            $people = $this->makePeople($workspace, 5);
+
+            $waiting = $this->makeBroadcast($workspace, 'sending');
+            $this->addRecipients($waiting, $people->take(3), 'queued', now()->subMinute());
+            $cutOff = $this->addRecipients($waiting, $people->slice(3, 1), 'sending', now()->subMinutes(20))->sole();
+
+            $stale = $this->makeBroadcast($workspace, 'sending', startedAt: now()->subDays(30));
+            $this->addRecipients($stale, $people->slice(4), 'queued', now()->subDays(30));
+
+            $this->artisan('engage:tick')->assertSuccessful();
+
+            $this->assertSame('completed', $waiting->refresh()->status);
+            $this->assertSame(3, $waiting->recipients()->where('status', 'sent')->count());
+            $this->assertSame(['failed', BroadcastSender::CUT_OFF_ERROR], [$cutOff->refresh()->status, $cutOff->error]);
+            $this->assertSame('completed', $stale->refresh()->status);
+            $this->assertSame(1, $stale->recipients()->where('status', 'failed')->count());
+            $this->assertSame(3, Message::query()->count());
+        } finally {
+            Date::use(Carbon::class);
+        }
     }
 
     public function test_a_recipient_another_job_has_claimed_is_not_sent_twice(): void
