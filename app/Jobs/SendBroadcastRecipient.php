@@ -52,9 +52,11 @@ class SendBroadcastRecipient implements ShouldQueue
         $address = match ($broadcast->channel) {
             'email' => $person->email,
             'sms' => $person->phone,
-            // Driver-aware: an Expo channel needs tokens on the profile — a
-            // person without them is an expected skip, not a failure.
-            default => $push->destinationFor($person, $broadcast->channelConfiguration?->driver),
+            // Channel-aware: an Expo channel needs tokens on the profile (or,
+            // with VAPID keys, a browser subscription), a Web Push channel a
+            // browser subscription. A person without one is an expected skip,
+            // not a failure.
+            default => $push->destinationFor($person, $broadcast->channelConfiguration),
         };
         if (blank($address)) {
             $recipient->update(['status' => 'skipped', 'error' => 'Person has no delivery destination.']);

@@ -15,8 +15,10 @@ use TriggerEngage\Server\Models\Workspace;
  * How pushes get opened: the numbers behind the Push opens page and the
  * get_push_opens MCP tool.
  *
- * An open is a tap the app reported (see PushOpens), so rates are out of
- * pushes sent: a push that never reached a phone had no chance to be opened.
+ * An open is a tap the app reported, or a click on a browser notification
+ * the page reported (see PushOpens), so rates are out of pushes sent: a push
+ * that never reached a phone or a browser had no chance to be opened. One
+ * push that reached both counts once.
  * Pushes are grouped by where they came from, a broadcast or a journey step,
  * and A/B tests are compared version by version on their open rate.
  */
@@ -184,7 +186,30 @@ class PushOpenReport
                 'delta' => $rate !== null && $previousRate !== null ? round($rate - $previousRate, 1) : null,
             ],
             'median_minutes_to_open' => $this->median($timings->pluck('minutes')),
+            'opened_in' => $this->openedIn($workspace, $from, $until),
         ];
+    }
+
+    /**
+     * Where the window's opens happened: a tap in a phone app, or a click on
+     * a browser notification. Opens recorded before browsers could report
+     * came from the apps, so anything not marked `browser` counts as the app.
+     *
+     * @return array{app: int, browser: int}
+     */
+    protected function openedIn(Workspace $workspace, CarbonInterface $from, CarbonInterface $until): array
+    {
+        $row = DB::table('messages')
+            ->where('workspace_id', $workspace->id)
+            ->where('channel', 'push')
+            ->whereBetween('sent_at', [$from, $until])
+            ->whereNotNull('opened_at')
+            ->selectRaw("count(*) as opened, coalesce(sum(case when opened_via = 'browser' then 1 else 0 end), 0) as browser")
+            ->first();
+
+        $browser = (int) ($row->browser ?? 0);
+
+        return ['app' => (int) ($row->opened ?? 0) - $browser, 'browser' => $browser];
     }
 
     /** @return array{current: int, previous: int, delta: int} */

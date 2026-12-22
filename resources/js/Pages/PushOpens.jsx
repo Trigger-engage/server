@@ -10,10 +10,10 @@ export default function PushOpens({ workspace, days, ranges, tracking_since, tra
 
     return (
         <Layout title="Push opens" workspace={workspace}>
-            <PageHeader eyebrow="Insights" title="Push opens" description="Which pushes people tap, how soon they tap them, and which A/B version gets opened more." action={<RangePicker ranges={ranges} days={days} onChange={setRange} />} />
+            <PageHeader eyebrow="Insights" title="Push opens" description="Which pushes people open on their phone or in their browser, how soon they open them, and which A/B version gets opened more." action={<RangePicker ranges={ranges} days={days} onChange={setRange} />} />
             <AnalyticsTabs current="push" days={days} />
 
-            {!tracking_since && <div className="mb-6"><EmptyState title="No push opens yet" description="Opens come from your app: when someone taps a push, the app sends back the push's message id. Nothing has come in yet, so every push below shows no opens." /></div>}
+            {!tracking_since && <div className="mb-6"><EmptyState title="No push opens yet" description="Opens come from your app and your website: when someone taps a push on their phone, or clicks one in their browser, the push's message id comes back here. Nothing has come in yet, so every push below shows no opens." /></div>}
             {tracking_since && tracking_started_in_window && <p className="mb-6 rounded-xl border border-sky-400/20 bg-sky-400/5 px-4 py-3 text-sm leading-6 text-sky-100">
                 Opens are counted from {formatDate(tracking_since)}, when your app started reporting taps. Pushes sent before then show no opens, so rates for {windowLabel} read low.
             </p>}
@@ -28,6 +28,8 @@ export default function PushOpens({ workspace, days, ranges, tracking_since, tra
                     <p className="mt-1 text-xs text-slate-500">{totals.median_minutes_to_open === null ? 'Shows once pushes get opened' : 'Half of opens come sooner than this'}</p>
                 </div>
             </div>
+
+            <OpenedIn openedIn={totals.opened_in} />
 
             <div className="mt-6 grid gap-6 lg:grid-cols-3">
                 <section className={`${panelClass} lg:col-span-2`}>
@@ -75,6 +77,34 @@ export default function PushOpens({ workspace, days, ranges, tracking_since, tra
             </section>
         </Layout>
     );
+}
+
+function OpenedIn({ openedIn }) {
+    const app = openedIn?.app ?? 0;
+    const browser = openedIn?.browser ?? 0;
+    const total = app + browser;
+    // The two shares always add up to 100: the browser takes what the app leaves.
+    const appShare = total > 0 ? Math.round((app / total) * 100) : 0;
+    const browserShare = total > 0 ? 100 - appShare : 0;
+
+    return <section className={`${panelClass} mt-6`}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="font-semibold">Phone or browser</h2>
+            <p className="text-sm text-slate-500">A push that reached both counts once, wherever it was opened first.</p>
+        </div>
+        {total === 0
+            ? <p className="mt-4 text-sm text-slate-500">Shows once pushes get opened.</p>
+            : <>
+                <div className="mt-4 flex h-2.5 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full bg-emerald-400" style={{ width: `${appShare}%` }} />
+                    <div className="h-full bg-sky-400" style={{ width: `${browserShare}%` }} />
+                </div>
+                <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                    <span className="text-slate-300"><span className="mr-2 inline-block h-2 w-2 rounded-full bg-emerald-400" />Tapped in the app <span className="tabular-nums text-slate-100">{app.toLocaleString()}</span> <span className="text-slate-500">({appShare}%)</span></span>
+                    <span className="text-slate-300"><span className="mr-2 inline-block h-2 w-2 rounded-full bg-sky-400" />Clicked in a browser <span className="tabular-nums text-slate-100">{browser.toLocaleString()}</span> <span className="text-slate-500">({browserShare}%)</span></span>
+                </div>
+            </>}
+    </section>;
 }
 
 function AbTestCard({ test, days }) {

@@ -6,6 +6,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use TriggerEngage\Server\Engine\Channels\PushChannel;
 use TriggerEngage\Server\Engine\ConditionEvaluator;
 use TriggerEngage\Server\Engine\Graph;
 use TriggerEngage\Server\Mcp\Context;
@@ -429,8 +430,12 @@ class DiagnoseDelivery extends Tool
         [$hasAddress, $missing] = match ($channelType) {
             'email' => [filled($person->email), 'no email address on the profile'],
             'sms' => [filled($person->phone), 'no phone number on the profile'],
-            default => $channel->driver === 'expo'
-                ? [collect(Arr::wrap($attributes['expo_push_tokens'] ?? $attributes['expo_push_token'] ?? []))->contains(fn ($token) => is_string($token) && preg_match('/^Expo(nent)?PushToken\[[^\]]+\]$/', trim($token)) === 1), 'no Expo push token on the profile (the app has not registered this device)']
+            default => in_array($channel->driver, PushChannel::DEVICE_DRIVERS, true)
+                ? [filled(app(PushChannel::class)->destinationFor($person, $channel)), match (true) {
+                    $channel->driver === 'webpush' => 'no browser push subscription on the profile (they have not turned on notifications in a browser)',
+                    app(PushChannel::class)->reachesBrowsers($channel) => 'no Expo push token and no browser push subscription on the profile (no phone app registered and no browser turned on)',
+                    default => 'no Expo push token on the profile (the app has not registered this device)',
+                }]
                 : [filled($attributes['onesignal_external_id'] ?? $person->external_id), 'no external id or OneSignal id to address the push to'],
         };
 

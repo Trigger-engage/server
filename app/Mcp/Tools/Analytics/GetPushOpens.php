@@ -26,7 +26,9 @@ class GetPushOpens extends Tool
             .'against the preceding window (rate delta in percentage points), the median minutes from send to open, '
             .'how soon opens came, every push source (a broadcast or a journey step) with its own numbers, and every '
             .'A/B test compared version by version on open rate with a leader, a verdict (clear, not_clear, too_early) '
-            .'and a confidence. An open is a tap the app reported, counted once per push; tracking_since is the first '
+            .'and a confidence. An open is a tap the app reported or a click on a browser notification the web page '
+            .'reported, counted once per push even when it reached a phone and a browser (opened_in splits the opens '
+            .'between app and browser); tracking_since is the first '
             .'open ever recorded, and pushes sent before it cannot show opens. Rates are out of pushes sent. A '
             .'broadcast test is read over its whole send (its test group only, when it has one); a journey test over '
             .'the window. On request, the daily series of pushes sent and opened (by the day of the tap, server dates).';

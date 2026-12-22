@@ -106,4 +106,12 @@ return [
         'stalled_after_minutes' => (int) env('TRIGGER_ENGAGE_BROADCAST_STALLED_AFTER_MINUTES', 10),
         'give_up_after_hours' => (int) env('TRIGGER_ENGAGE_BROADCAST_GIVE_UP_HOURS', 24),
     ],
+
+    // Browser push (a `webpush` channel, or an Expo channel with VAPID keys).
+    // A browser subscription is a URL that came from outside, so only these
+    // push services are ever contacted: an exact host, or `*.example.com`
+    // for any subdomain. Empty means the built-in list in WebPushSender.
+    'web_push' => [
+        'allowed_hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('TRIGGER_ENGAGE_WEB_PUSH_HOSTS', ''))))),
+    ],
 ];

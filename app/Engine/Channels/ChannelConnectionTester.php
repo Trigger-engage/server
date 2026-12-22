@@ -24,7 +24,8 @@ class ChannelConnectionTester
             'smtp' => $this->testSmtp($credentials),
             'termii' => $this->testTermii($credentials),
             'onesignal' => $this->testOnesignal($credentials),
-            'expo' => $this->testExpo($credentials),
+            'expo' => $this->withBrowsers($this->testExpo($credentials), $credentials),
+            'webpush' => $this->testWebPush($credentials),
             'log' => $this->ok('Log driver needs no connection — messages are written to the application log.'),
             default => $this->fail("Unknown driver [{$driver}]."),
         };
@@ -86,6 +87,46 @@ class ChannelConnectionTester
         } catch (Throwable $exception) {
             return $this->fail('Could not reach Termii: '.$exception->getMessage());
         }
+    }
+
+    /**
+     * An Expo channel with VAPID keys also pushes to browsers, so its test
+     * checks those keys after Expo itself.
+     *
+     * @param  array{ok: bool, message: string}  $result
+     * @param  array<string, mixed>  $credentials
+     * @return array{ok: bool, message: string}
+     */
+    protected function withBrowsers(array $result, array $credentials): array
+    {
+        if (blank($credentials['vapid_public_key'] ?? null) && blank($credentials['vapid_private_key'] ?? null)) {
+            return $result;
+        }
+
+        $browsers = $this->testWebPush($credentials);
+
+        return [
+            'ok' => $result['ok'] && $browsers['ok'],
+            'message' => $result['message'].' Browsers: '.$browsers['message'],
+        ];
+    }
+
+    /**
+     * Web Push has no account to log in to: each push service checks the
+     * VAPID signature on each push. So the check is local, that the keys
+     * are a real pair and the subject is reachable, and only a send to a
+     * subscribed browser proves the rest.
+     *
+     * @param  array<string, mixed>  $credentials
+     * @return array{ok: bool, message: string}
+     */
+    protected function testWebPush(array $credentials): array
+    {
+        $problem = WebPushSender::keyProblem($credentials);
+
+        return $problem === null
+            ? $this->ok('The VAPID keys are a valid pair. Browsers must subscribe with this public key to get these pushes.')
+            : $this->fail($problem);
     }
 
     /**

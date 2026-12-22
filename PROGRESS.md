@@ -749,3 +749,30 @@ sync queue, so the event was matched and saved inside the request and ZeptoMail 
 (nginx 499). `DeliveryWebhookController::accept()` now saves the event row and replies 202, and
 `ProcessDeliveryWebhook` runs after the response (`dispatchAfterResponse`). Applies to Termii,
 OneSignal and ZeptoMail.
+
+## Pushes reach browsers, and a browser click counts as an open (v0.2.0)
+
+Built 2026-12-22 for Mytherapist.ng, whose user web app and therapist dashboard already take
+browser push, but journeys and broadcasts could only reach the phone apps.
+
+- **Delivery.** A new `webpush` push driver sends to the `web_push_subscriptions` on a profile
+  with `minishlink/web-push`, signed with the channel's VAPID keys (TTL and urgency per channel).
+  An Expo channel that holds VAPID keys reaches the person's phones and browsers in the same
+  send, as one message, so existing journeys, broadcasts and A/B tests reach web-only people with
+  no edits and a person on both is counted once. The browser payload is
+  `{title, body, url, data}` with `data.trigger_engage_message_id`. Only endpoints on known push
+  services are contacted (`TRIGGER_ENGAGE_WEB_PUSH_HOSTS` overrides), with no redirects.
+  A 404/410 drops the subscription from the profile and fires `WebPushSubscriptionForgotten` for
+  the host. A browser that fails while the phone is reached leaves a "Partially delivered" note.
+- **Links.** `WebPushLinks` maps a template's link to a browser page. The default passes
+  `https://` links and `/paths` and drops app deep links; a host binds its own mapping.
+- **Channels page.** Web Push (browsers only) driver; an optional "Reach their browsers too"
+  section on Expo channels. The VAPID pair is checked on save and by Test connection (offline:
+  sign with the private key, verify with the public one). The private key is a secret: never
+  sent back to the page, kept when left blank, and clearing the public key turns browsers off.
+- **Audience and diagnosis.** Broadcast audience estimates, the broadcast skip check and
+  `diagnose_delivery` count browsers for channels that reach them; `list_channels` says which
+  push channels reach browsers. MCP output redacts `web_push_subscriptions` and VAPID private keys.
+- **Push opens.** `messages.opened_via` records `app` or `browser`; `POST /client/push-opens` and
+  `PushOpens::record()` take `via`. The Push opens report adds "Phone or browser".
+- Tests: `WebPushTest` (12).

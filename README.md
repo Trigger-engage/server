@@ -384,6 +384,17 @@ recipients before enabling production traffic:
     "$TRIGGER_ENGAGE_URL/api/v1/people/user-42"
   ```
 
+- Web Push (browsers): paste the VAPID public key, private key and a contact
+  (`mailto:` or `https://`) that your web app's service worker subscribes
+  with. Add them to an Expo channel to reach phones and browsers with one
+  push, or pick the Web Push driver for browsers only. Write each profile's
+  subscriptions, as the browser's `PushSubscription.toJSON()` gives them, to
+  `web_push_subscriptions`. The push's `data.trigger_engage_message_id` reaches
+  the service worker; report a click with `POST /client/push-opens` and
+  `"via": "browser"`. Bind `TriggerEngage\Server\Contracts\WebPushLinks` to
+  turn an app deep link into a web page; by default only `https://` links and
+  `/paths` are passed to the browser.
+
 ### 6. Run an end-to-end smoke test
 
 Set the credentials returned by `engage:workspace`, then submit a test event:
