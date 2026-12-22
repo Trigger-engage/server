@@ -20,8 +20,12 @@ class Redactor
 {
     public const REDACTED = '[redacted]';
 
-    /** Keys that hold a credential, matched as whole words or word parts. */
-    protected const SECRET_KEY = '/(token|secret|password|passwd|api[_-]?key|authorization|identity[_-]?hash)/i';
+    /**
+     * Keys that hold a credential, matched as whole words or word parts. A
+     * browser's push subscription carries its encryption keys, so the whole
+     * list goes, as Expo tokens do.
+     */
+    protected const SECRET_KEY = '/(token|secret|password|passwd|api[_-]?key|private[_-]?key|authorization|identity[_-]?hash|p256dh|web[_-]?push[_-]?subscriptions?)/i';
 
     /**
      * Keys that hold a phone number. `mobile` alone is too broad (a profile

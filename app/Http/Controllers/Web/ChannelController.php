@@ -10,6 +10,7 @@ use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use TriggerEngage\Server\Engine\Channels\ChannelConnectionTester;
+use TriggerEngage\Server\Engine\Channels\WebPushSender;
 use TriggerEngage\Server\Http\Controllers\Controller;
 use TriggerEngage\Server\Models\AutomationRun;
 use TriggerEngage\Server\Models\AutomationVersion;
@@ -22,14 +23,14 @@ class ChannelController extends Controller
     public const DRIVERS = [
         'email' => ['log', 'smtp'],
         'sms' => ['log', 'termii'],
-        'push' => ['log', 'onesignal', 'expo'],
+        'push' => ['log', 'onesignal', 'expo', 'webpush'],
     ];
 
     /**
      * Credential fields that are never sent back to the browser. On edit a
      * blank value keeps the stored one, so a rename never needs the password.
      */
-    public const SECRETS = ['password', 'api_key', 'secret_key', 'webhook_token', 'access_token'];
+    public const SECRETS = ['password', 'api_key', 'secret_key', 'webhook_token', 'access_token', 'vapid_private_key'];
 
     public function index(Request $request): Response
     {
@@ -65,14 +66,16 @@ class ChannelController extends Controller
         $validated = $request->validate([
             'type' => ['required', 'in:email,sms,push'],
             'name' => ['required', 'string', 'max:150'],
-            'driver' => ['required', 'in:log,smtp,termii,onesignal,expo'],
+            'driver' => ['required', 'in:log,smtp,termii,onesignal,expo,webpush'],
             'is_default' => ['boolean'],
             ...$this->credentialRules(),
         ]);
         $workspace = $request->attributes->get('workspace');
         $this->ensureDriverFits($validated['type'], $validated['driver']);
+        $credentials = $this->credentialsFor($validated['driver'], $validated);
+        $this->ensureWebPushKeys($validated['driver'], $credentials);
 
-        DB::transaction(function () use ($workspace, $validated): void {
+        DB::transaction(function () use ($workspace, $validated, $credentials): void {
             if ($validated['is_default'] ?? false) {
                 $workspace->channels()->where('type', $validated['type'])->update(['is_default' => false]);
             }
@@ -82,7 +85,7 @@ class ChannelController extends Controller
                 'driver' => $validated['driver'],
                 'name' => $validated['name'],
                 'is_default' => $validated['is_default'] ?? false,
-                'credentials' => $this->credentialsFor($validated['driver'], $validated),
+                'credentials' => $credentials,
             ]);
         });
 
@@ -100,15 +103,17 @@ class ChannelController extends Controller
         $this->ensureOwned($workspace, $channel);
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
-            'driver' => ['required', 'in:log,smtp,termii,onesignal,expo'],
+            'driver' => ['required', 'in:log,smtp,termii,onesignal,expo,webpush'],
             ...$this->credentialRules(),
         ]);
         $this->ensureDriverFits($channel->type, $validated['driver']);
+        $credentials = $this->credentialsFor($validated['driver'], $this->withStoredSecrets($channel, $validated));
+        $this->ensureWebPushKeys($validated['driver'], $credentials);
 
         $channel->update([
             'name' => $validated['name'],
             'driver' => $validated['driver'],
-            'credentials' => $this->credentialsFor($validated['driver'], $this->withStoredSecrets($channel, $validated)),
+            'credentials' => $credentials,
         ]);
 
         return back()->with('success', "“{$channel->name}” saved. The next send uses these settings.");
@@ -171,7 +176,7 @@ class ChannelController extends Controller
     public function test(Request $request, ChannelConnectionTester $tester): RedirectResponse
     {
         $validated = $request->validate([
-            'driver' => ['required', 'in:log,smtp,termii,onesignal,expo'],
+            'driver' => ['required', 'in:log,smtp,termii,onesignal,expo,webpush'],
             'channel_id' => ['nullable', 'integer'],
             ...$this->credentialRules(),
         ]);
@@ -215,7 +220,38 @@ class ChannelController extends Controller
             'priority' => ['nullable', 'in:default,normal,high'],
             'sound' => ['nullable', 'string', 'max:100'],
             'android_channel_id' => ['nullable', 'string', 'max:150'],
+            'vapid_public_key' => ['nullable', 'string', 'max:255'],
+            'vapid_private_key' => ['nullable', 'string', 'max:255'],
+            'vapid_subject' => ['nullable', 'string', 'max:255'],
+            'ttl' => ['nullable', 'integer', 'between:0,'.WebPushSender::MAX_TTL],
+            'urgency' => ['nullable', 'in:'.implode(',', WebPushSender::URGENCIES)],
         ];
+    }
+
+    /**
+     * A Web Push channel needs a working VAPID pair. On an Expo channel the
+     * keys are optional (they add browsers), but half a set is a mistake.
+     *
+     * @param  array<string, mixed>|null  $credentials
+     */
+    protected function ensureWebPushKeys(string $driver, ?array $credentials): void
+    {
+        if (! in_array($driver, ['webpush', 'expo'], true)) {
+            return;
+        }
+
+        $given = collect(['vapid_public_key', 'vapid_private_key', 'vapid_subject'])
+            ->filter(fn (string $key) => filled($credentials[$key] ?? null));
+
+        if ($driver === 'expo' && $given->isEmpty()) {
+            return;
+        }
+
+        $problem = WebPushSender::keyProblem($credentials ?? []);
+
+        if ($problem !== null) {
+            throw ValidationException::withMessages(['vapid_public_key' => $problem]);
+        }
     }
 
     /**
@@ -348,13 +384,45 @@ class ChannelController extends Controller
             // Expo needs no project identifier — the push token itself names
             // the project. The access token is only required when the Expo
             // project enforces one.
+            //
+            // With VAPID keys it reaches the person's browsers too, in the
+            // same push, so one message stands for phone and browser alike.
             'expo' => [
                 'access_token' => $validated['access_token'] ?? null,
                 'priority' => $validated['priority'] ?? 'high',
                 'sound' => $validated['sound'] ?? 'default',
                 'android_channel_id' => $validated['android_channel_id'] ?? null,
+                ...$this->vapidCredentials($validated),
+            ],
+            // Browsers only, signed with this channel's VAPID keys.
+            'webpush' => [
+                ...$this->vapidCredentials($validated),
+                'ttl' => (int) ($validated['ttl'] ?? WebPushSender::DEFAULT_TTL),
+                'urgency' => $validated['urgency'] ?? 'normal',
             ],
             default => null,
         };
+    }
+
+    /**
+     * @param  array<string, mixed>  $validated
+     * @return array{vapid_public_key: string|null, vapid_private_key: string|null, vapid_subject: string|null}
+     */
+    protected function vapidCredentials(array $validated): array
+    {
+        $value = fn (string $key) => filled($validated[$key] ?? null) ? trim((string) $validated[$key]) : null;
+
+        // The public key is what browsers subscribed with. Cleared, the set
+        // goes: the private key is never shown, so it can't be cleared alone,
+        // and an Expo channel goes back to phones only.
+        if ($value('vapid_public_key') === null) {
+            return ['vapid_public_key' => null, 'vapid_private_key' => null, 'vapid_subject' => null];
+        }
+
+        return [
+            'vapid_public_key' => $value('vapid_public_key'),
+            'vapid_private_key' => $value('vapid_private_key'),
+            'vapid_subject' => $value('vapid_subject'),
+        ];
     }
 }

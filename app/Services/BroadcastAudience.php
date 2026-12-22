@@ -2,7 +2,9 @@
 
 namespace TriggerEngage\Server\Services;
 
+use TriggerEngage\Server\Engine\Channels\PushChannel;
 use TriggerEngage\Server\Models\Broadcast;
+use TriggerEngage\Server\Models\Channel;
 
 /**
  * Who a draft broadcast would actually reach, counted before it is sent.
@@ -25,13 +27,27 @@ class BroadcastAudience
         // resolves attributes.onesignal_external_id ?? external_id (anonymous
         // profiles have a NULL external_id since the anonymous-identity
         // migration, so push CAN lack a destination).
+        $channel = $broadcast->channelConfiguration;
+        // The broadcast pages load the channel without its credentials, and
+        // whether an Expo channel reaches browsers too depends on them.
+        if ($channel?->driver === 'expo' && ! array_key_exists('credentials', $channel->getAttributes())) {
+            $channel = Channel::query()->find($channel->getKey()) ?? $channel;
+        }
+        // Expo pushes need tokens on the profile, browser pushes a Web Push
+        // subscription; the [0] probe works on both MySQL and SQLite without
+        // dialect-specific length functions. A subscription on a push service
+        // off the allowlist still counts here and is skipped at send time.
+        $phones = "json_extract(people.attributes, '$.expo_push_tokens[0]') is not null"
+            ." or json_extract(people.attributes, '$.expo_push_token') is not null";
+        $browsers = "json_extract(people.attributes, '$.web_push_subscriptions[0].endpoint') is not null"
+            ." or json_extract(people.attributes, '$.web_push_subscriptions.endpoint') is not null";
+        $reachesBrowsers = app(PushChannel::class)->reachesBrowsers($channel);
+
         $hasDestination = match (true) {
             $broadcast->channel === 'email' => "(people.email is not null and people.email <> '')",
             $broadcast->channel === 'sms' => "(people.phone is not null and people.phone <> '')",
-            // Expo pushes need tokens on the profile; the [0] probe works on
-            // both MySQL and SQLite without dialect-specific length functions.
-            $broadcast->channelConfiguration?->driver === 'expo' => "(json_extract(people.attributes, '$.expo_push_tokens[0]') is not null"
-                ." or json_extract(people.attributes, '$.expo_push_token') is not null)",
+            $channel?->driver === 'webpush' => "({$browsers})",
+            $channel?->driver === 'expo' => $reachesBrowsers ? "({$phones} or {$browsers})" : "({$phones})",
             default => "((people.external_id is not null and people.external_id <> '')"
                 ." or json_extract(people.attributes, '$.onesignal_external_id') is not null)",
         };

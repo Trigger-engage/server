@@ -69,23 +69,31 @@ A configured provider for a workspace, with encrypted credentials and one defaul
 
 - **Email** — SMTP, ZeptoMail, SES, Mailgun, Postmark (any SMTP-compatible provider)
 - **SMS** — Termii
-- **Push** — OneSignal, Expo
+- **Push** — OneSignal, Expo, Web Push (browsers)
 
 Delivery status (sent, delivered, bounced, failed) flows back in through provider
 [webhooks](../PRODUCTION.md#provider-configuration) — except Expo, which publishes no webhook
 and is instead polled for receipts on the scheduled tick.
 
-The two push drivers address recipients differently, which decides what you have to store on a
+The push drivers address recipients differently, which decides what you have to store on a
 profile:
 
 | Driver | Addressed by | Profile attribute |
 |---|---|---|
 | OneSignal | user alias — OneSignal owns the device tokens | `onesignal_external_id` (falls back to `external_id`) |
 | Expo | the device tokens themselves | `expo_push_tokens` (list) or `expo_push_token` (string) |
+| Web Push | the browser's push subscription, signed with the channel's VAPID keys | `web_push_subscriptions`: a list of `{endpoint, keys: {p256dh, auth}}` as `PushSubscription.toJSON()` gives it |
 
 An Expo send fans out to every token on the profile. When Expo reports a token as
 `DeviceNotRegistered`, that token is dropped from the profile; the person is *not* suppressed,
 because a reinstall issues a fresh token.
+
+An Expo channel that also holds VAPID keys reaches the person's browsers in the same send: one
+message, one `trigger_engage_message_id`, so a tap on the phone or a click in the browser is one
+open. A `webpush` channel reaches browsers only. A push service that answers 404 or 410 has
+dropped the subscription; it is removed from the profile and `WebPushSubscriptionForgotten` tells
+the host. Only endpoints on known push services are contacted (FCM, Mozilla, Apple, Windows;
+override with `TRIGGER_ENGAGE_WEB_PUSH_HOSTS`).
 
 ## Segment
 

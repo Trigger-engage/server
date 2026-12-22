@@ -6,9 +6,17 @@ import { engagePath } from '../../lib/engagePath';
 const DRIVERS = {
     email: [['smtp', 'SMTP'], ['log', 'Log (development)']],
     sms: [['termii', 'Termii'], ['log', 'Log (development)']],
-    push: [['onesignal', 'OneSignal'], ['expo', 'Expo'], ['log', 'Log (development)']],
+    push: [['expo', 'Expo (phones, and browsers with VAPID keys)'], ['webpush', 'Web Push (browsers only)'], ['onesignal', 'OneSignal'], ['log', 'Log (development)']],
 };
-const DRIVER_LABELS = { smtp: 'SMTP', zeptomail: 'ZeptoMail', termii: 'Termii', onesignal: 'OneSignal', expo: 'Expo', log: 'Log' };
+const DRIVER_LABELS = { smtp: 'SMTP', zeptomail: 'ZeptoMail', termii: 'Termii', onesignal: 'OneSignal', expo: 'Expo', webpush: 'Web Push', log: 'Log' };
+
+// The VAPID key pair browsers subscribe with. Required for Web Push; on an
+// Expo channel they are optional and send each push to browsers as well.
+const VAPID_FIELDS = [
+    { key: 'vapid_public_key', label: 'VAPID public key', placeholder: 'The key your web app subscribes with' },
+    { key: 'vapid_private_key', label: 'VAPID private key', secret: true },
+    { key: 'vapid_subject', label: 'VAPID contact', placeholder: 'mailto:you@example.com' },
+];
 
 // The credential fields each driver takes. Secrets are never sent back to the
 // browser: on edit, a blank secret keeps the stored one.
@@ -39,11 +47,16 @@ const FIELDS = {
         { key: 'sound', label: 'Sound', placeholder: 'default' },
         { key: 'android_channel_id', label: 'Android channel ID', placeholder: 'Optional' },
     ],
+    webpush: [
+        ...VAPID_FIELDS,
+        { key: 'ttl', label: 'Keep for offline browsers (seconds)', type: 'number', placeholder: '86400' },
+        { key: 'urgency', label: 'Urgency', options: [['normal', 'Normal'], ['high', 'High'], ['low', 'Low'], ['very-low', 'Very low']] },
+    ],
     log: [],
 };
-const SECRET_LABELS = { password: 'Password', api_key: 'API key', secret_key: 'Secret key', webhook_token: 'Webhook token', access_token: 'Access token' };
+const SECRET_LABELS = { password: 'Password', api_key: 'API key', secret_key: 'Secret key', webhook_token: 'Webhook token', access_token: 'Access token', vapid_private_key: 'VAPID private key' };
 
-const BLANK = { host: '', port: 587, username: '', password: '', encryption: 'tls', base_url: '', api_key: '', secret_key: '', sender_id: '', route: 'dnd', app_id: '', webhook_token: '', access_token: '', priority: 'high', sound: 'default', android_channel_id: '' };
+const BLANK = { host: '', port: 587, username: '', password: '', encryption: 'tls', base_url: '', api_key: '', secret_key: '', sender_id: '', route: 'dnd', app_id: '', webhook_token: '', access_token: '', priority: 'high', sound: 'default', android_channel_id: '', vapid_public_key: '', vapid_private_key: '', vapid_subject: '', ttl: 86400, urgency: 'normal' };
 
 export default function Index({ workspace, channels }) {
     const { errors } = usePage().props;
@@ -72,7 +85,7 @@ function CreateChannel() {
     const [testing, setTesting] = useState(false);
     const submit = (event) => {
         event.preventDefault();
-        form.post(engagePath('channels'), { preserveScroll: true, onSuccess: () => form.reset('name', 'host', 'username', 'password', 'api_key', 'secret_key', 'sender_id', 'app_id', 'webhook_token', 'access_token', 'android_channel_id') });
+        form.post(engagePath('channels'), { preserveScroll: true, onSuccess: () => form.reset('name', 'host', 'username', 'password', 'api_key', 'secret_key', 'sender_id', 'app_id', 'webhook_token', 'access_token', 'android_channel_id', 'vapid_public_key', 'vapid_private_key', 'vapid_subject') });
     };
     const test = () => {
         setTesting(true);
@@ -192,18 +205,26 @@ function EditChannel({ channel, onDone }) {
 }
 
 function DriverFields({ driver, data, setData, errors, storedSecrets = [] }) {
+    const input = (field) => <Field key={field.key} label={field.label}>
+        {field.options
+            ? <select className={inputClass} value={data[field.key] ?? ''} onChange={(event) => setData(field.key, event.target.value)}>
+                {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            : <input type={field.secret ? 'password' : field.type ?? 'text'} autoComplete={field.secret ? 'new-password' : 'off'} className={inputClass} value={data[field.key] ?? ''}
+                onChange={(event) => setData(field.key, event.target.value)}
+                placeholder={field.secret && storedSecrets.includes(field.key) ? 'Saved · leave blank to keep it' : field.placeholder} />}
+        <FieldError message={errors[field.key]} />
+    </Field>;
+
     return <>
-        {FIELDS[driver].map((field) => <Field key={field.key} label={field.label}>
-            {field.options
-                ? <select className={inputClass} value={data[field.key] ?? ''} onChange={(event) => setData(field.key, event.target.value)}>
-                    {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-                : <input type={field.secret ? 'password' : field.type ?? 'text'} autoComplete={field.secret ? 'new-password' : 'off'} className={inputClass} value={data[field.key] ?? ''}
-                    onChange={(event) => setData(field.key, event.target.value)}
-                    placeholder={field.secret && storedSecrets.includes(field.key) ? 'Saved · leave blank to keep it' : field.placeholder} />}
-            <FieldError message={errors[field.key]} />
-        </Field>)}
+        {FIELDS[driver].map(input)}
         {driver === 'expo' && <p className="text-xs normal-case tracking-normal text-slate-400 md:col-span-2 xl:col-span-3">Expo is addressed by device token. Store each profile’s tokens on the <code className="text-xs">expo_push_tokens</code> attribute via the identify API. Trigger Engage fans a send out to every token it finds there.</p>}
+        {driver === 'expo' && <div className="border-t border-white/[0.07] pt-4 md:col-span-2 xl:col-span-3">
+            <p className="text-sm font-medium text-slate-200">Reach their browsers too <span className="font-normal text-slate-500">(optional)</span></p>
+            <p className="mt-1 text-xs leading-5 text-slate-400">Add the VAPID keys your web app subscribes with, and every push on this channel also goes to the person’s browsers. It stays one push: whether they tap it on their phone or click it in a browser, it counts as one open.</p>
+        </div>}
+        {driver === 'expo' && VAPID_FIELDS.map(input)}
+        {(driver === 'webpush' || driver === 'expo') && <p className="text-xs normal-case tracking-normal text-slate-400 md:col-span-2 xl:col-span-3">Browsers are addressed by their push subscription. Store each profile’s subscriptions on the <code className="text-xs">web_push_subscriptions</code> attribute, as the browser’s <code className="text-xs">PushSubscription.toJSON()</code> gives them. Only Chrome’s, Firefox’s, Safari’s and Edge’s push services are ever contacted.</p>}
     </>;
 }
 
@@ -228,7 +249,8 @@ function DeliveryNote({ channel }) {
             {channel.type === 'email' && <p className="mt-2">{emailKeyNote(channel)}</p>}
         </div>;
     }
-    if (channel.driver === 'expo') return <p className="mt-3 text-xs text-slate-400">Delivery receipts are fetched from Expo automatically.</p>;
+    if (channel.driver === 'expo') return <p className="mt-3 text-xs text-slate-400">Delivery receipts are fetched from Expo automatically.{channel.settings?.vapid_public_key && ' Browsers whose notifications were turned off are removed as their push service reports them.'}</p>;
+    if (channel.driver === 'webpush') return <p className="mt-3 text-xs text-slate-400">Browsers whose notifications were turned off are removed as their push service reports them.</p>;
     return null;
 }
 
@@ -245,9 +267,17 @@ function channelSummary(channel) {
         case 'smtp': return settings.host ? `${settings.username ? `${settings.username} @ ` : ''}${settings.host}:${settings.port ?? 587} · ${String(settings.encryption ?? 'tls').toUpperCase()}` : 'No host set';
         case 'termii': return [settings.sender_id && `Sender ${settings.sender_id}`, settings.route && `${settings.route} route`, settings.base_url].filter(Boolean).join(' · ') || 'No sender set';
         case 'onesignal': return settings.app_id ? `App ${settings.app_id}` : 'No app ID set';
-        case 'expo': return [`${settings.priority ?? 'high'} priority`, settings.android_channel_id && `Android channel ${settings.android_channel_id}`].filter(Boolean).join(' · ');
+        case 'expo': return [`${settings.priority ?? 'high'} priority`, settings.android_channel_id && `Android channel ${settings.android_channel_id}`, settings.vapid_public_key && 'browsers too'].filter(Boolean).join(' · ');
+        case 'webpush': return settings.vapid_public_key ? `${settings.urgency ?? 'normal'} urgency · kept ${formatSeconds(settings.ttl ?? 86400)} for offline browsers` : 'No VAPID keys set';
         default: return null;
     }
+}
+
+function formatSeconds(seconds) {
+    const value = Number(seconds);
+    if (value >= 86400 && value % 86400 === 0) return `${value / 86400} ${value === 86400 ? 'day' : 'days'}`;
+    if (value >= 3600 && value % 3600 === 0) return `${value / 3600} h`;
+    return `${value} s`;
 }
 
 function Field({ label, children }) {

@@ -5,6 +5,7 @@ namespace TriggerEngage\Server\Http\Controllers\Api\V1;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use TriggerEngage\Server\Engine\SegmentManager;
 use TriggerEngage\Server\Http\Controllers\Controller;
@@ -114,6 +115,7 @@ class ClientController extends Controller
     /**
      * The person tapped a push. The id is `trigger_engage_message_id` from the
      * push's data; only a push sent to this person counts, and only once.
+     * `via` says where: `app` (the default) or `browser`.
      */
     public function pushOpened(Request $request, PushOpens $opens): JsonResponse
     {
@@ -121,6 +123,7 @@ class ClientController extends Controller
         $data = $request->validate([
             'message_id' => ['required', 'integer', 'min:1'],
             'opened_at' => ['nullable', 'date'],
+            'via' => ['nullable', Rule::in(PushOpens::VIA)],
         ]);
 
         $counted = $opens->record(
@@ -128,6 +131,7 @@ class ClientController extends Controller
             (int) $data['message_id'],
             $externalId,
             isset($data['opened_at']) ? Carbon::parse($data['opened_at']) : null,
+            $data['via'] ?? 'app',
         );
 
         return response()->json(['counted' => $counted === true], 202);

@@ -11,7 +11,9 @@ use TriggerEngage\Laravel\Contracts\Dispatcher;
 use TriggerEngage\Server\Console\Commands\CreateWorkspace;
 use TriggerEngage\Server\Console\Commands\EngageTick;
 use TriggerEngage\Server\Console\Commands\InstallTriggerEngage;
+use TriggerEngage\Server\Contracts\WebPushLinks;
 use TriggerEngage\Server\Contracts\WorkspaceResolver;
+use TriggerEngage\Server\Engine\Channels\WebLinksOnly;
 use TriggerEngage\Server\Http\Controllers\Web\EmailTrackingController;
 use TriggerEngage\Server\Http\Controllers\Web\PreferenceCenterController;
 use TriggerEngage\Server\Http\Controllers\Web\UnsubscribeController;
@@ -38,6 +40,8 @@ class TriggerEngageServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom($this->root.'/config/trigger-engage-server.php', 'trigger-engage-server');
         $this->app->singleton(WorkspaceResolver::class, ConfiguredWorkspaceResolver::class);
+        // A host with a web app maps its app links to web pages by binding its own.
+        $this->app->bindIf(WebPushLinks::class, WebLinksOnly::class);
 
         if (config('trigger-engage-server.mode') === 'embedded') {
             $this->app->singleton(Dispatcher::class, EmbeddedDispatcher::class);

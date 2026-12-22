@@ -6,6 +6,8 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use TriggerEngage\Server\Contracts\WebPushLinks;
 use TriggerEngage\Server\Engine\TemplateRenderer;
 use TriggerEngage\Server\Events\ExpoPushTokenForgotten;
 use TriggerEngage\Server\Models\Channel;
@@ -21,20 +23,31 @@ use TriggerEngage\Server\Models\Template;
  *   (external_id); one API call reaches every device that user logged in on.
  * - Expo is addressed by the *device tokens* themselves, which we therefore
  *   have to hold on the person profile. One call fans out to every token.
+ * - Web Push reaches browsers through the subscriptions on the profile, with
+ *   the channel's VAPID keys (WebPushSender). A `webpush` channel reaches
+ *   browsers only. An Expo channel with VAPID keys reaches phones and
+ *   browsers: one push, one message, so a tap on either device is its open.
  */
 class PushChannel
 {
     public const EXPO_BASE_URL = 'https://exp.host';
 
-    public function __construct(protected TemplateRenderer $renderer) {}
+    /** Drivers that address the devices on the profile themselves. */
+    public const DEVICE_DRIVERS = ['expo', 'webpush'];
+
+    public function __construct(
+        protected TemplateRenderer $renderer,
+        protected WebPushSender $webPush,
+        protected WebPushLinks $webLinks,
+    ) {}
 
     /** @return array{message: Message, warnings: array<int, string>}|null */
     public function send(Channel $channel, Template $template, Person $person, array $context, ?RunStep $step = null, ?Message $message = null): ?array
     {
         $driver = $channel->driver ?: 'onesignal';
-        $tokens = $driver === 'expo' ? $this->expoTokens($person) : [];
-        $address = $driver === 'expo'
-            ? $this->describeTokens($tokens)
+        $devices = $this->devices($person, $channel);
+        $address = in_array($driver, self::DEVICE_DRIVERS, true)
+            ? $this->describeDevices($devices)
             : $this->onesignalAlias($person);
 
         if (blank($address)) {
@@ -74,7 +87,7 @@ class PushChannel
 
         try {
             match ($driver) {
-                'expo' => $this->deliverViaExpo($credentials, $message, $person, $tokens, $subject, $body, $url, $data),
+                'expo', 'webpush' => $this->deliverToDevices($credentials, $message, $person, $devices, $subject, $body, $url, $data),
                 default => $this->deliverViaOnesignal($credentials, $message, $address, $subject, $body, $url, $data),
             };
         } catch (\Throwable $exception) {
@@ -85,15 +98,41 @@ class PushChannel
     }
 
     /**
-     * The address a push through this driver would target — null means the
+     * The address a push through this channel would target — null means the
      * person is unreachable and a send should be SKIPPED, not failed. The
      * broadcast job uses this so its skip/fail split matches what send() does.
      */
-    public function destinationFor(Person $person, ?string $driver): ?string
+    public function destinationFor(Person $person, ?Channel $channel): ?string
     {
-        return ($driver ?: 'onesignal') === 'expo'
-            ? $this->describeTokens($this->expoTokens($person))
+        return in_array($channel?->driver, self::DEVICE_DRIVERS, true)
+            ? $this->describeDevices($this->devices($person, $channel))
             : $this->onesignalAlias($person);
+    }
+
+    /**
+     * Whether pushes through this channel go to browsers: a `webpush`
+     * channel always does, an Expo channel once it holds VAPID keys.
+     */
+    public function reachesBrowsers(?Channel $channel): bool
+    {
+        return match ($channel?->driver) {
+            'webpush' => true,
+            'expo' => WebPushSender::configured($channel->credentials ?? []),
+            default => false,
+        };
+    }
+
+    /**
+     * The person's devices a push through this channel goes to.
+     *
+     * @return array{phones: array<int, string>, browsers: array<int, array{endpoint: string, keys: array{p256dh: string, auth: string}, content_encoding: string}>}
+     */
+    public function devices(Person $person, ?Channel $channel): array
+    {
+        return [
+            'phones' => $channel?->driver === 'expo' ? $this->expoTokens($person) : [],
+            'browsers' => $this->reachesBrowsers($channel) ? $this->webPush->subscriptions($person) : [],
+        ];
     }
 
     protected function onesignalAlias(Person $person): ?string
@@ -135,6 +174,26 @@ class PushChannel
         }
 
         return count($tokens) === 1 ? $tokens[0] : $tokens[0].' +'.(count($tokens) - 1).' more';
+    }
+
+    /**
+     * Phones as describeTokens() has them, then browsers by push service:
+     * "ExponentPushToken[…] + 1 browser (fcm.googleapis.com)". A browser
+     * endpoint is too long for the column and says nothing more.
+     *
+     * @param  array{phones: array<int, string>, browsers: array<int, array{endpoint: string}>}  $devices
+     */
+    protected function describeDevices(array $devices): ?string
+    {
+        $parts = array_filter([$this->describeTokens($devices['phones'])]);
+        $browsers = count($devices['browsers']);
+
+        if ($browsers > 0) {
+            $hosts = collect($devices['browsers'])->map(fn (array $subscription) => $this->webPush->host($subscription['endpoint']))->unique()->implode(', ');
+            $parts[] = $browsers.' '.($browsers === 1 ? 'browser' : 'browsers').' ('.$hosts.')';
+        }
+
+        return $parts === [] ? null : Str::limit(implode(' + ', $parts), 250);
     }
 
     /**
@@ -192,6 +251,65 @@ class PushChannel
     }
 
     /**
+     * One push to every device the person has on this channel: their phones
+     * through Expo, their browsers through Web Push. It counts as sent when
+     * any device took it; what the others answered goes in the error as a
+     * partial delivery. Only when no device took it does the send fail, with
+     * each provider's reason, so a journey step retries it.
+     *
+     * @param  array<string, mixed>  $credentials
+     * @param  array{phones: array<int, string>, browsers: array<int, array{endpoint: string, keys: array{p256dh: string, auth: string}, content_encoding: string}>}  $devices
+     * @param  array<string, mixed>  $data
+     */
+    protected function deliverToDevices(array $credentials, Message $message, Person $person, array $devices, string $subject, string $body, ?string $url = null, array $data = []): void
+    {
+        $tickets = [];
+        $browsersReached = 0;
+        $receipt = null;
+        $failures = [];
+        $errors = [];
+
+        if ($devices['phones'] !== []) {
+            try {
+                [$tickets, $rejections] = $this->sendToExpo($credentials, $message, $person, $devices['phones'], $subject, $body, $url, $data);
+                $failures = $rejections;
+            } catch (\Throwable $exception) {
+                $errors[] = $exception->getMessage();
+            }
+        }
+
+        if ($devices['browsers'] !== []) {
+            try {
+                $result = $this->webPush->send($credentials, $person, $devices['browsers'], $this->browserPayload($message, $person, $subject, $body, $url, $data));
+                $browsersReached = $result['reached'];
+                $receipt = $result['receipt'];
+                $failures = [...$failures, ...$result['failures']];
+
+                if ($browsersReached === 0) {
+                    $errors[] = 'Web Push reached no browser — '.implode('; ', $result['failures']);
+                }
+            } catch (\Throwable $exception) {
+                $errors[] = 'Web Push failed: '.$exception->getMessage();
+            }
+        }
+
+        if ($tickets === [] && $browsersReached === 0) {
+            throw new \RuntimeException(implode('; ', $errors));
+        }
+
+        // Expo's own failure reads as one line among the partial-delivery notes.
+        $notes = [...$failures, ...array_filter($errors, fn (string $error) => ! str_starts_with($error, 'Web Push reached no browser'))];
+
+        $message->update([
+            'status' => 'sent',
+            'provider_message_id' => $tickets[0] ?? $receipt,
+            'pending_receipts' => $tickets === [] ? null : $tickets,
+            'error' => $notes === [] ? null : 'Partially delivered — '.implode('; ', $notes),
+            'sent_at' => now(),
+        ]);
+    }
+
+    /**
      * Expo answers synchronously with one *ticket* per token. A ticket only
      * says Expo accepted the message — actual handoff to FCM/APNs is confirmed
      * later by PollExpoPushReceipts. A partial failure (one dead token out of
@@ -200,8 +318,9 @@ class PushChannel
      * @param  array<string, mixed>  $credentials
      * @param  array<int, string>  $tokens
      * @param  array<string, mixed>  $data
+     * @return array{0: array<int, string>, 1: array<int, string>} the accepted ticket ids, and a line per rejected token
      */
-    protected function deliverViaExpo(array $credentials, Message $message, Person $person, array $tokens, string $subject, string $body, ?string $url = null, array $data = []): void
+    protected function sendToExpo(array $credentials, Message $message, Person $person, array $tokens, string $subject, string $body, ?string $url = null, array $data = []): array
     {
         $response = $this->expoClient($credentials)
             ->retry(2, 250, throw: false)
@@ -251,13 +370,26 @@ class PushChannel
             throw new \RuntimeException('Expo rejected every token — '.implode('; ', $rejections));
         }
 
-        $message->update([
-            'status' => 'sent',
-            'provider_message_id' => $accepted[0],
-            'pending_receipts' => $accepted,
-            'error' => $rejections === [] ? null : 'Partially delivered — '.implode('; ', $rejections),
-            'sent_at' => now(),
-        ]);
+        return [$accepted, $rejections];
+    }
+
+    /**
+     * What a browser's service worker gets: the same title and body as the
+     * phone, the page a click opens (WebPushLinks maps an app link to one),
+     * and the template's data with the message id, which the page sends back
+     * when the push is clicked so it counts as opened.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function browserPayload(Message $message, Person $person, string $subject, string $body, ?string $url, array $data): array
+    {
+        return array_filter([
+            'title' => $subject !== '' ? $subject : null,
+            'body' => $body,
+            'url' => $this->webLinks->forBrowser($person, $url, $data),
+            'data' => array_merge($data, ['trigger_engage_message_id' => $message->id]),
+        ], fn ($value) => $value !== null);
     }
 
     /**

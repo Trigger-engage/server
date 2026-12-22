@@ -3,6 +3,7 @@
 namespace TriggerEngage\Server\Mcp\Tools\Workspace;
 
 use Illuminate\Support\Arr;
+use TriggerEngage\Server\Engine\Channels\PushChannel;
 use TriggerEngage\Server\Http\Controllers\Web\ChannelController;
 use TriggerEngage\Server\Mcp\Context;
 use TriggerEngage\Server\Mcp\Support\AutomationIndex;
@@ -23,8 +24,10 @@ class ListChannels extends Tool
 
     public function description(): string
     {
-        return 'The configured email, SMS and push providers (SMTP/ZeptoMail, Termii, OneSignal, Expo…). For each: its '
-            .'driver, whether it is the default for its type (send steps without a channel use the default), its '
+        return 'The configured email, SMS and push providers (SMTP/ZeptoMail, Termii, OneSignal, Expo, Web Push…). For each: its '
+            .'driver, whether it is the default for its type (send steps without a channel use the default), whether '
+            .'its pushes reach browsers (a webpush channel, or an Expo channel with VAPID keys, which reaches phones and '
+            .'browsers in one push), its '
             .'non-secret settings, which secrets are stored (never their values), and which automations and how many '
             .'broadcasts send through it.';
     }
@@ -52,6 +55,7 @@ class ListChannels extends Tool
         return [
             'channels' => $channels->map(fn (Channel $channel) => [
                 ...$channel->only('id', 'type', 'name', 'driver', 'is_default'),
+                'reaches_browsers' => $channel->type === 'push' ? app(PushChannel::class)->reachesBrowsers($channel) : null,
                 'settings' => $context->redactor->withoutSecrets(Arr::except($channel->credentials ?? [], ChannelController::SECRETS)),
                 'secrets_stored' => collect(ChannelController::SECRETS)
                     ->filter(fn (string $key) => filled($channel->credentials[$key] ?? null))->values()->all(),
