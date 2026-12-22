@@ -696,3 +696,29 @@ therapists on 22 December, three weeks after the date it announced.
   the stall clock. So a broadcast whose jobs keep getting lost is re-dispatched every
   `stalled_after_minutes` and is never given up on. Sync-queue hosts (Mytherapist.ng) aren't
   affected.
+
+## Push opens: the app reports taps, and a report compares them (v0.2.0)
+
+Built 2026-12-22 for Mytherapist.ng, who A/B test pushes and could not see which version people
+opened. Expo has no engagement webhook, so every push showed zero opens and push A/B tests had
+nothing to lead on.
+
+- **Recording.** `PushOpens::record()` stamps a push's first tap on `opened_at` and `clicked_at`
+  (a push's tap is both its open and its click). With a person id it only counts that person's
+  own push, so a guessed message id records nothing; a late report keeps its time, clamped
+  between the send and now. Apps call `POST /client/push-opens` with the
+  `trigger_engage_message_id` every push already carries; an embedded host can call the
+  service from its own signed-in endpoint. A OneSignal `clicked` webhook on a push now sets the
+  open too.
+- **Report.** Analytics → Push opens (`/analytics/push-opens`, 7/14/30/90 days): pushes sent,
+  opened, open rate (delta in points) and the median time to open against the window before;
+  sent vs opened per day; how soon opens come; every push A/B test compared on open rate with
+  the existing z-test verdict (a broadcast over its whole send or test group, a journey A/B step
+  over the window); and every push source, a broadcast or a journey step, with its own numbers.
+  A banner says when tracking began inside the window, and an empty state explains where opens
+  come from. Analytics gets Overview / Push opens tabs.
+- **A/B.** Push broadcasts lead on open rate by default (SMS stays on clicks). The push A/B card
+  explains what an open is and drops the duplicate click figure. Push A/B sample-size hints use
+  only pushes sent since the first recorded open, and a typical push open rate of 5%.
+- **MCP.** `get_push_opens` returns the same report.
+- 11 tests in `PushOpensTest`; suite 332 green, and the new and A/B tests green on MySQL.

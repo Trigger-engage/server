@@ -71,7 +71,7 @@ class McpDraftingTest extends TestCase
 
         config(['trigger-engage-server.mcp.writes' => true]);
         $tools = collect($this->mcp($this->key, 'tools/list')->json('result.tools'))->keyBy('name');
-        $this->assertCount(34, $tools);
+        $this->assertCount(35, $tools);
         $this->assertFalse($tools['create_template']['annotations']['readOnlyHint']);
         $this->assertFalse($tools['create_template']['annotations']['destructiveHint']);
         $this->assertTrue($tools['update_template']['annotations']['destructiveHint']);

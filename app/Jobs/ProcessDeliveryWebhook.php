@@ -45,7 +45,11 @@ class ProcessDeliveryWebhook implements ShouldQueue
             $updates = match (true) {
                 Str::contains($kind, ['delivered', 'received']) => ['status' => 'delivered', 'delivered_at' => now()],
                 Str::contains($kind, ['opened']) => ['opened_at' => now()],
-                Str::contains($kind, ['clicked']) => ['clicked_at' => now()],
+                // A push is opened by the tap that clicks it.
+                Str::contains($kind, ['clicked']) => array_filter([
+                    'clicked_at' => now(),
+                    'opened_at' => $message->channel === 'push' ? ($message->opened_at ?? now()) : null,
+                ]),
                 Str::contains($kind, ['bounced']) => ['status' => 'bounced', 'bounced_at' => now()],
                 Str::contains($kind, ['unsubscribed']) => ['unsubscribed_at' => $message->unsubscribed_at ?? now()],
                 Str::contains($kind, ['failed', 'rejected', 'expired']) => ['status' => 'failed'],

@@ -78,8 +78,9 @@ class Broadcast extends Model
 
     /**
      * The rate that decides the leading version. Without a choice: the goal if
-     * there is one, else opens for email and clicks elsewhere. A choice of
-     * "converted" with the goal since removed falls back the same way.
+     * there is one, else opens for email and push (a push's open is its tap)
+     * and clicks for SMS. A choice of "converted" with the goal since removed
+     * falls back the same way.
      */
     public function abMetric(): string
     {
@@ -87,7 +88,7 @@ class Broadcast extends Model
             return $this->ab_metric;
         }
 
-        return $this->hasGoal() ? 'converted' : ($this->channel === 'email' ? 'opened' : 'clicked');
+        return $this->hasGoal() ? 'converted' : ($this->channel === 'sms' ? 'clicked' : 'opened');
     }
 
     public function hasGoal(): bool

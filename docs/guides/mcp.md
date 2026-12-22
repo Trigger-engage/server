@@ -70,6 +70,7 @@ your app's key; the key list shows when each one was last used.
 | `search_messages` / `get_message` | The messages log, and one message as sent (readable text, or HTML on request) |
 | `list_broadcasts` / `get_broadcast` | Outcome counts, grouped failure reasons, and the audience a draft would actually reach |
 | `get_analytics` | The Analytics page's totals, deltas, funnel and channel split |
+| `get_push_opens` | The Push opens page: open rate, time to open, every push source, and push A/B tests compared on opens |
 | `diagnose_delivery` | Why a person did or didn't get an automation's or a broadcast's message |
 
 ### How `diagnose_delivery` works
