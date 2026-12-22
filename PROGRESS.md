@@ -678,3 +678,21 @@ was never given up on. Same trap as `RunEngine::wakeAt()` in August.
 - 1 test in `BroadcastResumeTest` runs the tick under immutable dates: it sends the queued, fails the
   cut-off one and gives up on the stale one. The whole suite also passes with immutable dates
   switched on in `TestCase`, though that switch is not committed. Suite 320 green.
+
+## A stalled broadcast's clock is read before cut-off sends are settled (v0.2.0)
+
+Fixed 2026-12-22. `resumeStalled()` settled cut-off sends first and only then read each
+broadcast's stall clock (the latest recipient `updated_at`). Settling writes to the cut-off row,
+so a broadcast stalled for weeks looked as if it had just moved. It was resumed instead of given
+up on. On Mytherapist.ng, a licensure notice stalled since 23 November reached its last 20
+therapists on 22 December, three weeks after the date it announced.
+
+- The broadcasts and their `last_moved_at` are now read before `settleInterruptedSends()` runs.
+  Settling, resuming and giving up are otherwise unchanged.
+- 1 test in `BroadcastResumeTest` recreates that broadcast. Before the fix its queued recipients
+  were sent, and now they fail as stalled. Suite 321 green, and also green with immutable dates
+  switched on in `TestCase` (not committed).
+- Not changed: on a worker queue, each re-dispatch touches the queued rows, which also restarts
+  the stall clock. So a broadcast whose jobs keep getting lost is re-dispatched every
+  `stalled_after_minutes` and is never given up on. Sync-queue hosts (Mytherapist.ng) aren't
+  affected.

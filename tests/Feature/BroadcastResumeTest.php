@@ -148,6 +148,36 @@ class BroadcastResumeTest extends TestCase
         $this->assertStringContainsString('stalled for over 24 hours', $failed->first()->error);
     }
 
+    /**
+     * Settling a cut-off send writes to its row. Measured after that, the
+     * stall clock read "just moved", and on Mytherapist.ng a broadcast stalled
+     * for a month sent its 20 queued recipients a notice about a date that had
+     * already passed. The clock has to be read before anything is settled.
+     */
+    public function test_settling_a_cut_off_send_does_not_restart_the_stall_clock(): void
+    {
+        [$workspace] = $this->makeWorkspace();
+        [$sent, $cutOffPerson, $first, $second] = $this->makePeople($workspace, 4)->all();
+        $broadcast = $this->makeBroadcast($workspace, 'sending', startedAt: now()->subDays(29));
+
+        $this->addRecipients($broadcast, collect([$sent]), 'sent', now()->subDays(29));
+        $cutOff = $this->addRecipients($broadcast, collect([$cutOffPerson]), 'sending', now()->subDays(29))->sole();
+        $cutOff->forceFill(['message_id' => $this->makeMessage($workspace, $cutOffPerson, 'queued')->id])->saveQuietly();
+        BroadcastRecipient::query()->toBase()->where('id', $cutOff->id)->update(['updated_at' => now()->subDays(29)]);
+        $queued = $this->addRecipients($broadcast, collect([$first, $second]), 'queued', now()->subDays(29));
+
+        $this->artisan('engage:tick')->assertSuccessful();
+
+        $this->assertSame(['failed', BroadcastSender::CUT_OFF_ERROR], [$cutOff->refresh()->status, $cutOff->error]);
+        foreach ($queued as $recipient) {
+            $recipient->refresh();
+            $this->assertSame('failed', $recipient->status, 'A month-old send is held back, not sent late.');
+            $this->assertStringContainsString('stalled for over 24 hours', $recipient->error);
+        }
+        $this->assertSame(1, Message::query()->count(), 'Nothing new was sent.');
+        $this->assertSame('completed', $broadcast->refresh()->status);
+    }
+
     public function test_on_a_worker_queue_the_tick_only_redispatches_broadcasts_that_stopped_moving(): void
     {
         config(['queue.default' => 'database']);

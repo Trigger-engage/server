@@ -197,15 +197,21 @@ class BroadcastSender
         $deadline = microtime(true) + max(1, (int) ($settings['tick_seconds'] ?? 40));
         $inline = $this->runsInline();
 
+        // Read each broadcast's stall clock before settling anything. Settling
+        // a cut-off send writes to its row, and measured after that a send
+        // stalled for weeks looks as if it just moved, so its queued
+        // recipients would get news long after it mattered.
+        $broadcasts = Broadcast::query()
+            ->where('status', 'sending')
+            ->withMax('recipients as last_moved_at', 'updated_at')
+            ->orderBy('id')
+            ->get();
+
         $cutOff = $this->settleInterruptedSends($idleSince);
         $resumed = 0;
         $givenUp = 0;
 
-        Broadcast::query()
-            ->where('status', 'sending')
-            ->withMax('recipients as last_moved_at', 'updated_at')
-            ->orderBy('id')
-            ->get()
+        $broadcasts
             ->each(function (Broadcast $broadcast) use ($idleSince, $giveUpBefore, $giveUpHours, $perTick, $deadline, $inline, &$resumed, &$givenUp): bool {
                 $lastMoved = $broadcast->last_moved_at ? Carbon::parse($broadcast->last_moved_at) : $broadcast->started_at;
                 $queued = $broadcast->recipients()->where('status', 'queued');
