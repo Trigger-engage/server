@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
 use Tests\Concerns\BuildsWorkspaces;
 use Tests\TestCase;
 use TriggerEngage\Server\Engine\Channels\EmailChannel;
+use TriggerEngage\Server\Jobs\ProcessDeliveryWebhook;
 use TriggerEngage\Server\Mail\TemplatedMail;
 use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\Person;
@@ -217,5 +219,17 @@ class EmailTrackingTest extends TestCase
 
         $this->assertSame(1, WebhookEvent::query()->count());
         $this->assertSame(1, Message::query()->whereNotNull('opened_at')->count());
+    }
+
+    public function test_the_webhook_answers_before_the_event_is_processed(): void
+    {
+        [, $channel] = $this->sendOne();
+        $channel->update(['credentials' => ['webhook_token' => 'channel-key']]);
+        Bus::fake();
+
+        $this->zepto($this->zeptoEvent('email_open', 'email_open', 'req-4'), 'channel-key', $channel->id)->assertAccepted();
+
+        Bus::assertDispatchedAfterResponse(ProcessDeliveryWebhook::class);
+        $this->assertSame(1, WebhookEvent::query()->count());
     }
 }

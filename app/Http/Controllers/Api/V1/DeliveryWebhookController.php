@@ -95,8 +95,12 @@ class DeliveryWebhookController extends Controller
             ['channel_id' => $channel->id, 'payload' => $payload]
         );
 
+        // Answer first, process after. A host on the sync queue would
+        // otherwise run the job inside this request, and ZeptoMail gives up
+        // after a few seconds and reports the webhook as failing. The event
+        // row is already saved, so nothing is lost if processing fails.
         if ($event->wasRecentlyCreated) {
-            ProcessDeliveryWebhook::dispatch($event->id);
+            ProcessDeliveryWebhook::dispatchAfterResponse($event->id);
         }
 
         return response()->json(['accepted' => true], 202);

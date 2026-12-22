@@ -741,3 +741,11 @@ Email open and click rates were always zero, so A/B tests on opens or clicks nev
 - Channels page: every non-log email channel shows its ZeptoMail webhook URL and which key to
   use; SMTP channels gain a webhook key field.
 - Tests: `EmailTrackingTest` (10).
+
+## Delivery webhooks answer before they process (v0.2.0)
+
+ZeptoMail's test event kept failing with "internal server error": production runs jobs on the
+sync queue, so the event was matched and saved inside the request and ZeptoMail hung up first
+(nginx 499). `DeliveryWebhookController::accept()` now saves the event row and replies 202, and
+`ProcessDeliveryWebhook` runs after the response (`dispatchAfterResponse`). Applies to Termii,
+OneSignal and ZeptoMail.
