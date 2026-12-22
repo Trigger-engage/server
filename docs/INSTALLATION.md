@@ -79,6 +79,12 @@ php artisan queue:work
 php artisan schedule:run
 ```
 
+On `QUEUE_CONNECTION=sync` there is no worker, so jobs run inside whatever dispatched them. Automations
+still work, but a broadcast to more than 20 people is sent by `engage:tick` rather than by the request
+that started it (a web request is killed long before a large audience is through): about 100 people a
+minute, while the scheduler runs. The `broadcasts` block in `config/trigger-engage-server.php` sets these
+limits. A published copy of that file without the block keeps the package defaults.
+
 After upgrading the Composer package, publish the new dashboard bundle and apply migrations:
 
 ```bash

@@ -635,3 +635,31 @@ the workspace's email channel leaves the `log` driver and OneSignal has keys.
 ## A link back to the host app (v0.2.0)
 
 - New `back_link` setting (`url`, `label`; env `TRIGGER_ENGAGE_BACK_URL`, `TRIGGER_ENGAGE_BACK_LABEL`). With a url, the sidebar shows "Back to {label}" above the navigation, as a full page load out of the dashboard. Shared to every page as `backLink`. Off when no url is set. 1 feature test (`BackLinkTest`).
+
+## Broadcasts finish on a sync queue (v0.2.0)
+
+Fixed 2026-12-22. On a sync queue every `SendBroadcastRecipient` ran inside the dashboard request
+that pressed Send, and the web server killed that request after about 100 emails. The rest stayed
+`queued`, the one in progress stayed `sending`, and the broadcast stayed `sending` for good: retry
+refuses a broadcast that hasn't completed, and nothing in `engage:tick` looked at broadcasts. On
+Mytherapist.ng three broadcasts stopped this way (96 of 117, 133 of 456, 109 of 114) and had to be
+finished by hand on the server.
+
+- **Hand-off.** On a sync (or deferred) queue, a send, retry or winner send to more than
+  `broadcasts.sync_inline_max` (20) people now only records its recipients and returns. Smaller
+  ones still go out at once, and stop after `sync_inline_seconds` (20) if the provider is slow.
+- **`BroadcastSender::resumeStalled()`, called from `engage:tick`.** On a sync queue it sends what
+  is still queued, `per_tick` (100) at a time and never past `tick_seconds` (40), so a run ends
+  before the next one starts: a 456-person broadcast takes about five minutes. On a worker queue it
+  only re-dispatches a broadcast whose recipients haven't moved for `stalled_after_minutes` (10),
+  touching the rows so a backed-up queue gets one re-dispatch per idle window, not one per tick.
+- **Cut-off sends.** A recipient left `sending` past that window is marked sent if its message
+  reached the provider, otherwise failed with "Cut off mid-send…". It is never re-sent on its own,
+  because the provider may have taken it before the process died. Then the broadcast completes and
+  its failures can be retried.
+- **Give-up window.** A broadcast stalled for over `give_up_after_hours` (24) is not resumed: its
+  queued recipients fail with a reason, so month-old news isn't sent unless a person retries it.
+- **Claim.** `SendBroadcastRecipient` now claims a queued row with a conditional update before
+  sending, so a re-dispatched duplicate or an overlapping tick can't send the same person twice. A
+  row already `sending` is left to the job that claimed it (only its own retry carries on).
+- Tests: `BroadcastResumeTest` (8). Suite 319 green.

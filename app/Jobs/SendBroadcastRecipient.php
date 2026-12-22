@@ -29,7 +29,7 @@ class SendBroadcastRecipient implements ShouldQueue
     public function handle(EmailChannel $email, SmsChannel $sms, PushChannel $push): void
     {
         $recipient = BroadcastRecipient::query()->with(['person', 'broadcast.template', 'broadcast.channelConfiguration', 'broadcast.segment', 'broadcast.variants'])->find($this->recipientId);
-        if (! $recipient || ! in_array($recipient->status, ['queued', 'sending'], true)) {
+        if (! $recipient || ! $this->claim($recipient)) {
             return;
         }
 
@@ -63,7 +63,6 @@ class SendBroadcastRecipient implements ShouldQueue
             return;
         }
 
-        $recipient->update(['status' => 'sending', 'error' => null]);
         $message = $recipient->message ?: Message::query()->create([
             'workspace_id' => $broadcast->workspace_id,
             'person_id' => $person->id,
@@ -87,6 +86,35 @@ class SendBroadcastRecipient implements ShouldQueue
             ? ['status' => 'sent', 'sent_at' => now(), 'error' => null]
             : ['status' => 'failed', 'error' => $message->error ?? 'Delivery failed.']);
         $this->completeIfFinished($broadcast);
+    }
+
+    /**
+     * Take the recipient for this job. A queued row is claimed with a
+     * conditional update, so when two jobs exist for it (engage:tick
+     * re-dispatched one a backed-up queue still held, or two ticks overlap on
+     * a sync queue) only one sends. A row already `sending` belongs to the job
+     * that claimed it, and only that job's own retry may carry on with it.
+     */
+    protected function claim(BroadcastRecipient $recipient): bool
+    {
+        if ($recipient->status === 'sending') {
+            return $this->attempts() > 1;
+        }
+
+        if ($recipient->status !== 'queued') {
+            return false;
+        }
+
+        $claimed = BroadcastRecipient::query()
+            ->whereKey($recipient->id)
+            ->where('status', 'queued')
+            ->update(['status' => 'sending', 'error' => null]);
+
+        if ($claimed) {
+            $recipient->forceFill(['status' => 'sending', 'error' => null])->syncOriginal();
+        }
+
+        return $claimed > 0;
     }
 
     protected function completeIfFinished(Broadcast $broadcast): void

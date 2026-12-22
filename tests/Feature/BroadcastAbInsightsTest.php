@@ -128,6 +128,9 @@ class BroadcastAbInsightsTest extends TestCase
         $broadcast = $this->makeDraft(120);
         $this->save($broadcast, ['variants' => [['weight' => 50], ['weight' => 50, 'subject' => 'B']], 'ab_metric' => 'opened']);
         $this->post("/app/broadcasts/{$broadcast->id}/send", [], $this->headers);
+        // Too many to send inside the request on a sync queue: the tick sends them.
+        config(['trigger-engage-server.broadcasts.per_tick' => 500]);
+        $this->artisan('engage:tick')->assertSuccessful();
         $open = function (string $variant, int $count) use ($broadcast) {
             $broadcast->recipients()->where('variant', $variant)->with('message')->get()->take($count)
                 ->each(fn ($recipient) => $recipient->message->update(['opened_at' => now()]));
