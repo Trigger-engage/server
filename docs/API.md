@@ -251,6 +251,11 @@ by a provider signature or bearer token). Configure them in your provider dashbo
 |---|---|
 | `POST /api/v1/webhooks/termii/{channel_id}` | Termii delivery reports (HMAC-SHA512 signature) |
 | `POST /api/v1/webhooks/onesignal/{channel_id}` | OneSignal Event Stream (`Authorization: Bearer <token>`) |
+| `POST /api/v1/webhooks/zeptomail/{channel_id}` | ZeptoMail email events: delivered, opens, clicks, bounces, spam complaints (`producer-signature` HMAC-SHA256, or `Authorization: <key>`) |
+
+Email opens and clicks are also recorded by Trigger Engage itself, through `GET {public_prefix}/t/o/{message}`
+(a 1x1 image) and `GET {public_prefix}/t/c/{message}?u=…` (a redirect). Both URLs are signed when the email is
+sent, so the redirect only goes to links that were in the email.
 
 ## Errors
 

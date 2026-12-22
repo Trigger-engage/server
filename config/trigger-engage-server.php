@@ -22,6 +22,20 @@ return [
         ))))),
     ],
 
+    // Email opens and clicks, recorded by Trigger Engage itself: links point
+    // at a signed redirect and a 1x1 image is added to each email sent. Apple
+    // Mail loads images for privacy before anyone reads them, so opens run
+    // high; clicks are the firmer signal.
+    'tracking' => [
+        'opens' => (bool) env('TRIGGER_ENGAGE_TRACK_OPENS', true),
+        'clicks' => (bool) env('TRIGGER_ENGAGE_TRACK_CLICKS', true),
+    ],
+
+    // Signs ZeptoMail's delivery webhooks for an email channel that has no
+    // webhook token of its own, such as one that sends through the host
+    // app's mailer.
+    'email_webhook_key' => env('TRIGGER_ENGAGE_EMAIL_WEBHOOK_KEY'),
+
     // The MCP server lets AI agents read this workspace (people, segments,
     // journeys, runs, messages) and diagnose deliveries. It only reads.
     // Standalone installs serve it at /mcp behind a server API key. Embedded

@@ -12,6 +12,7 @@ use TriggerEngage\Server\Console\Commands\CreateWorkspace;
 use TriggerEngage\Server\Console\Commands\EngageTick;
 use TriggerEngage\Server\Console\Commands\InstallTriggerEngage;
 use TriggerEngage\Server\Contracts\WorkspaceResolver;
+use TriggerEngage\Server\Http\Controllers\Web\EmailTrackingController;
 use TriggerEngage\Server\Http\Controllers\Web\PreferenceCenterController;
 use TriggerEngage\Server\Http\Controllers\Web\UnsubscribeController;
 use TriggerEngage\Server\Http\Middleware\AuthenticateClient;
@@ -118,6 +119,13 @@ class TriggerEngageServiceProvider extends ServiceProvider
         Route::middleware([SubstituteBindings::class, 'signed', 'throttle:60,1'])->prefix($publicPrefix)
             ->post('/unsubscribe/{message}/one-click', [UnsubscribeController::class, 'oneClick'])
             ->name('unsubscribe.one-click');
+
+        // The open pixel and click redirect in every email. No session: an
+        // image request must not set cookies, and mail clients send none.
+        Route::middleware(['signed', 'throttle:600,1'])->prefix($publicPrefix)->group(function (): void {
+            Route::get('/t/o/{message}', [EmailTrackingController::class, 'open'])->whereNumber('message')->name('tracking.open');
+            Route::get('/t/c/{message}', [EmailTrackingController::class, 'click'])->whereNumber('message')->name('tracking.click');
+        });
 
         if (! $embedded) {
             Route::redirect('/', '/'.$management);

@@ -696,3 +696,22 @@ therapists on 22 December, three weeks after the date it announced.
   the stall clock. So a broadcast whose jobs keep getting lost is re-dispatched every
   `stalled_after_minutes` and is never given up on. Sync-queue hosts (Mytherapist.ng) aren't
   affected.
+
+## Email opens, clicks and delivery are recorded (v0.2.0)
+
+Email open and click rates were always zero, so A/B tests on opens or clicks never reached a verdict.
+- Every email sent gets a 1x1 open image and links pointed at a signed redirect
+  (`EmailTracking`, `EmailTrackingController`). A click also records an open. Unsubscribe,
+  preference, `mailto:`, anchor and unrendered-placeholder links are left alone. The stored
+  body stays untracked, so the dashboard never counts as an open. Both on by default;
+  `TRIGGER_ENGAGE_TRACK_OPENS` / `TRIGGER_ENGAGE_TRACK_CLICKS` turn them off.
+- `POST /api/v1/webhooks/zeptomail/{channel}` takes ZeptoMail's delivered, open, click, bounce
+  and spam-complaint events (`ZeptoMailEvents`), verified by `producer-signature` or an
+  `Authorization` key: the channel's webhook key, else `TRIGGER_ENGAGE_EMAIL_WEBHOOK_KEY`.
+  Matched by request id, a `te-<id>` client reference, then recipient + subject of the latest
+  send; the first match stores the request id. Unmatched events (the host app's own mail) are
+  noted, not retried. Hard bounces suppress with reason `bounce`, complaints with `complaint`;
+  soft bounces change nothing.
+- Channels page: every non-log email channel shows its ZeptoMail webhook URL and which key to
+  use; SMTP channels gain a webhook key field.
+- Tests: `EmailTrackingTest` (10).

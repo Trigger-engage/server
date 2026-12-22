@@ -10,6 +10,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\WebhookEvent;
+use TriggerEngage\Server\Services\ZeptoMailEvents;
 
 class ProcessDeliveryWebhook implements ShouldQueue
 {
@@ -24,6 +25,12 @@ class ProcessDeliveryWebhook implements ShouldQueue
         $event = WebhookEvent::query()->find($this->eventId);
 
         if (! $event || $event->processed_at) {
+            return;
+        }
+
+        if ($event->provider === 'zeptomail') {
+            $this->zeptomail($event);
+
             return;
         }
 
@@ -68,5 +75,20 @@ class ProcessDeliveryWebhook implements ShouldQueue
             $event->update(['error' => $exception->getMessage()]);
             throw $exception;
         }
+    }
+
+    /**
+     * The same ZeptoMail Mail Agent usually carries the host app's own email
+     * too, so an event that matches no Trigger Engage message is expected:
+     * it is noted on the event and not retried.
+     */
+    protected function zeptomail(WebhookEvent $event): void
+    {
+        $counts = app(ZeptoMailEvents::class)->apply($event);
+
+        $event->update([
+            'processed_at' => now(),
+            'error' => $counts['matched'] === 0 ? 'No Trigger Engage message matched this event.' : null,
+        ]);
     }
 }

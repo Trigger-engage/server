@@ -43,7 +43,8 @@ class ChannelManagementTest extends TestCase
             ->where('channels.0.settings.host', 'smtp.zeptomail.com')
             ->missing('channels.0.settings.password')
             ->where('channels.0.secrets', ['password'])
-            ->where('channels.0.webhook_url', null)
+            ->where('channels.0.webhook_url', fn ($url) => str_ends_with($url, '/api/v1/webhooks/zeptomail/'.Channel::query()->where('driver', 'smtp')->value('id')))
+            ->where('channels.0.webhook_key_from_env', false)
             ->where('channels.1.secrets', ['api_key', 'secret_key'])
             ->where('channels.1.webhook_url', fn ($url) => str_ends_with($url, '/api/v1/webhooks/termii/'.Channel::query()->where('driver', 'termii')->value('id'))));
         $this->assertStringNotContainsString('stored-secret', $response->getContent());

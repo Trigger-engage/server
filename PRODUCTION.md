@@ -16,6 +16,8 @@ The web image sets clickjacking, MIME, referrer and CSP headers. Redis is requir
 - Termii: save the regional base URL, API key, sender ID, transactional `dnd` route, and secret key. Configure `POST /api/v1/webhooks/termii/{channel_id}` as its delivery-report URL. Requests are verified with `X-Termii-Signature` HMAC-SHA512.
 - OneSignal: save App ID, REST API key and a random Event Stream bearer token. Configure `POST /api/v1/webhooks/onesignal/{channel_id}` and add `Authorization: Bearer <token>` in the Event Stream headers. Include `event.id`, `event.kind`, `message.id`, and `event.external_id` in its JSON body.
 - SMTP/ZeptoMail: use a dedicated SMTP credential and verified sender domain. Rotate credentials independently per workspace.
+- Email opens and clicks need no setup: every email gets a 1x1 open image and signed click-redirect links (`TRIGGER_ENGAGE_TRACK_OPENS` / `TRIGGER_ENGAGE_TRACK_CLICKS`, both on by default).
+- ZeptoMail delivery events: on the Mail Agent, add `POST /api/v1/webhooks/zeptomail/{channel_id}` as a webhook with delivered, bounce, open, click and feedback-loop events, and set its authentication key to the channel's webhook key. A channel on the host app's mailer has no form for one, so set `TRIGGER_ENGAGE_EMAIL_WEBHOOK_KEY` instead. Requests are verified with the `producer-signature` HMAC-SHA256 header, or an `Authorization` header holding the key. Hard bounces and spam complaints suppress the address; soft bounces are left for ZeptoMail to retry.
 
 ## Mytherapist shadow cutover
 

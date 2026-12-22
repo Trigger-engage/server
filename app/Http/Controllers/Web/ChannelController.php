@@ -49,9 +49,12 @@ class ChannelController extends Controller
                     'secrets' => collect(self::SECRETS)
                         ->filter(fn (string $key) => filled($channel->credentials[$key] ?? null))
                         ->values(),
-                    'webhook_url' => in_array($channel->driver, ['termii', 'onesignal'], true)
-                        ? url(config('trigger-engage-server.routes.api_prefix')."/webhooks/{$channel->driver}/{$channel->id}")
-                        : null,
+                    'webhook_url' => $this->webhookUrl($channel),
+                    // An email channel on the host app's mailer has no form
+                    // to hold a token, so its key comes from the environment.
+                    'webhook_key_from_env' => $channel->type === 'email'
+                        && blank($channel->credentials['webhook_token'] ?? null)
+                        && filled(config('trigger-engage-server.email_webhook_key')),
                     'usage' => $usage[$channel->id] ?? ['automations' => [], 'broadcasts' => 0],
                 ]),
         ]);
@@ -296,6 +299,24 @@ class ChannelController extends Controller
     }
 
     /**
+     * Where the provider posts delivery events. Email takes ZeptoMail's
+     * webhooks whatever the driver, since an SMTP or host-mailer channel may
+     * well be ZeptoMail underneath; a log channel sends nothing to report on.
+     */
+    protected function webhookUrl(Channel $channel): ?string
+    {
+        $provider = match (true) {
+            in_array($channel->driver, ['termii', 'onesignal'], true) => $channel->driver,
+            $channel->type === 'email' && $channel->driver !== 'log' => 'zeptomail',
+            default => null,
+        };
+
+        return $provider
+            ? url(config('trigger-engage-server.routes.api_prefix')."/webhooks/{$provider}/{$channel->id}")
+            : null;
+    }
+
+    /**
      * Shape the validated request into the encrypted credentials payload for a driver.
      *
      * @param  array<string, mixed>  $validated
@@ -310,6 +331,7 @@ class ChannelController extends Controller
                 'username' => $validated['username'] ?? null,
                 'password' => $validated['password'] ?? null,
                 'encryption' => $validated['encryption'] ?? 'tls',
+                'webhook_token' => $validated['webhook_token'] ?? null,
             ],
             'termii' => [
                 'base_url' => $validated['base_url'] ?? null,
