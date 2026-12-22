@@ -663,3 +663,18 @@ finished by hand on the server.
   sending, so a re-dispatched duplicate or an overlapping tick can't send the same person twice. A
   row already `sending` is left to the job that claimed it (only its own retry carries on).
 - Tests: `BroadcastResumeTest` (8). Suite 319 green.
+
+## Broadcast tick works on a host with immutable dates (v0.2.0)
+
+Fixed 2026-12-22. `BroadcastSender::settleInterruptedSends()` took an `Illuminate\Support\Carbon`,
+but a host that calls `Date::use(CarbonImmutable::class)` (Mytherapist.ng does) hands `now()` back
+as a `CarbonImmutable`. Every `engage:tick` threw a TypeError at the start of `resumeStalled()`,
+and the tick swallows it so its other work carries on. So nothing in the broadcast step ran: a
+114-person broadcast sent on a sync queue sat at 0 sent, and a broadcast stalled since November
+was never given up on. Same trap as `RunEngine::wakeAt()` in August.
+
+- The parameter is now `CarbonInterface`. It was the only parameter or return type in `app/` tied
+  to the mutable class.
+- 1 test in `BroadcastResumeTest` runs the tick under immutable dates: it sends the queued, fails the
+  cut-off one and gives up on the stale one. The whole suite also passes with immutable dates
+  switched on in `TestCase`, though that switch is not committed. Suite 320 green.

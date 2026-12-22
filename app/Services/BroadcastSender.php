@@ -2,6 +2,7 @@
 
 namespace TriggerEngage\Server\Services;
 
+use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -244,8 +245,13 @@ class BroadcastSender
         return [$resumed, $cutOff, $givenUp];
     }
 
-    /** Settle recipients a dead process left `sending`. */
-    protected function settleInterruptedSends(Carbon $idleSince): int
+    /**
+     * Settle recipients a dead process left `sending`.
+     *
+     * Takes CarbonInterface, not Carbon: an embedding host may have called
+     * Date::use(CarbonImmutable::class), and then now() is immutable.
+     */
+    protected function settleInterruptedSends(CarbonInterface $idleSince): int
     {
         $settled = 0;
 
