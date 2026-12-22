@@ -2,6 +2,7 @@
 
 namespace TriggerEngage\Server\Services;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use TriggerEngage\Server\Jobs\SendBroadcastRecipient;
@@ -10,6 +11,9 @@ use TriggerEngage\Server\Models\BroadcastRecipient;
 
 class BroadcastSender
 {
+    /** A recipient whose send was cut off before we heard back from the provider. */
+    public const CUT_OFF_ERROR = 'Cut off mid-send, so it may or may not have arrived. A retry could send it twice.';
+
     /**
      * Queue a draft broadcast for every current member of its segment.
      *
@@ -161,24 +165,172 @@ class BroadcastSender
         return [$sent, $skipped];
     }
 
+    /**
+     * Finish broadcasts that stopped partway, and drain the ones handed to
+     * the tick. Called from engage:tick.
+     *
+     * On a sync queue every send runs inside the process that dispatched it.
+     * A web request is killed after a minute or so, which used to strand a
+     * large broadcast: the rest of its recipients stayed `queued`, the one
+     * being sent stayed `sending`, and the broadcast stayed `sending` with no
+     * way out (retry refuses it). So on a sync queue the tick sends whatever
+     * is still queued, in batches small enough to finish before the next run.
+     * On a real queue it only steps in once a broadcast's recipients have not
+     * moved for `stalled_after_minutes`: their jobs were lost.
+     *
+     * A recipient left `sending` that long was cut off mid-send. If its
+     * message reached the provider it is marked sent; otherwise it is failed
+     * with a reason and is never re-sent on its own, because the provider may
+     * have taken it before the process died. Once nothing is left to send the
+     * broadcast completes, so its failures can be retried.
+     *
+     * @return array{0: int, 1: int, 2: int} recipients sent or re-dispatched, cut off, given up on
+     */
+    public function resumeStalled(): array
+    {
+        $settings = (array) config('trigger-engage-server.broadcasts', []);
+        $idleSince = now()->subMinutes(max(1, (int) ($settings['stalled_after_minutes'] ?? 10)));
+        $giveUpHours = max(1, (int) ($settings['give_up_after_hours'] ?? 24));
+        $giveUpBefore = now()->subHours($giveUpHours);
+        $perTick = max(1, (int) ($settings['per_tick'] ?? 100));
+        $deadline = microtime(true) + max(1, (int) ($settings['tick_seconds'] ?? 40));
+        $inline = $this->runsInline();
+
+        $cutOff = $this->settleInterruptedSends($idleSince);
+        $resumed = 0;
+        $givenUp = 0;
+
+        Broadcast::query()
+            ->where('status', 'sending')
+            ->withMax('recipients as last_moved_at', 'updated_at')
+            ->orderBy('id')
+            ->get()
+            ->each(function (Broadcast $broadcast) use ($idleSince, $giveUpBefore, $giveUpHours, $perTick, $deadline, $inline, &$resumed, &$givenUp): bool {
+                $lastMoved = $broadcast->last_moved_at ? Carbon::parse($broadcast->last_moved_at) : $broadcast->started_at;
+                $queued = $broadcast->recipients()->where('status', 'queued');
+
+                if ($lastMoved && $lastMoved->lt($giveUpBefore)) {
+                    // Too late to send on its own: news from days ago should
+                    // only go out if a person decides it still should.
+                    $givenUp += $queued->update([
+                        'status' => 'failed',
+                        'error' => "Not sent: this send stalled for over {$giveUpHours} hours, so it was held back rather than arriving late. Retry to send it now.",
+                    ]);
+                } elseif ($resumed < $perTick && microtime(true) < $deadline && ($inline || ! $lastMoved || $lastMoved->lte($idleSince))) {
+                    $ids = $queued->orderBy('id')->limit($perTick - $resumed)->pluck('id');
+
+                    if (! $inline) {
+                        // A backed-up queue may still hold the original jobs.
+                        // Touching the rows waits another full window before
+                        // these are re-dispatched again; the job's claim makes
+                        // a duplicate harmless either way.
+                        BroadcastRecipient::query()->toBase()->whereIn('id', $ids)->where('status', 'queued')->update(['updated_at' => now()]);
+                    }
+
+                    foreach ($ids as $id) {
+                        if (microtime(true) >= $deadline) {
+                            break;
+                        }
+                        $this->dispatchOne((int) $id);
+                        $resumed++;
+                    }
+                }
+
+                $this->completeIfFinished($broadcast->id);
+
+                return true;
+            });
+
+        return [$resumed, $cutOff, $givenUp];
+    }
+
+    /** Settle recipients a dead process left `sending`. */
+    protected function settleInterruptedSends(Carbon $idleSince): int
+    {
+        $settled = 0;
+
+        BroadcastRecipient::query()
+            ->with('message:id,status,sent_at,error')
+            ->where('status', 'sending')
+            ->where('updated_at', '<=', $idleSince)
+            ->orderBy('id')
+            ->each(function (BroadcastRecipient $recipient) use (&$settled): void {
+                $message = $recipient->message;
+                $changes = match ($message?->status) {
+                    'sent', 'delivered' => ['status' => 'sent', 'sent_at' => $message->sent_at ?? $recipient->updated_at, 'error' => null],
+                    'failed' => ['status' => 'failed', 'error' => $message->error ?: 'Delivery failed.'],
+                    default => ['status' => 'failed', 'error' => self::CUT_OFF_ERROR],
+                };
+
+                // Only if nothing touched the row since it was read.
+                $settled += BroadcastRecipient::query()
+                    ->whereKey($recipient->id)
+                    ->where('status', 'sending')
+                    ->where('updated_at', $recipient->updated_at)
+                    ->update($changes);
+            }, 500);
+
+        return $settled;
+    }
+
+    protected function completeIfFinished(int $broadcastId): void
+    {
+        DB::transaction(function () use ($broadcastId): void {
+            $locked = Broadcast::query()->lockForUpdate()->find($broadcastId);
+            if ($locked && $locked->status === 'sending' && ! $locked->recipients()->whereIn('status', ['queued', 'sending'])->exists()) {
+                $locked->update(['status' => 'completed', 'completed_at' => now()]);
+            }
+        });
+    }
+
+    /**
+     * True when a dispatched job runs in the dispatching process (sync, or
+     * deferred until its response is sent) rather than on a worker.
+     */
+    public function runsInline(): bool
+    {
+        $connection = config('queue.default');
+
+        return in_array(config("queue.connections.{$connection}.driver"), ['sync', 'deferred'], true);
+    }
+
     /** @param  array<int, int>  $recipientIds */
     protected function dispatch(array $recipientIds, bool $afterResponse): void
     {
-        $send = function () use ($recipientIds): void {
-            // On the sync queue a job that throws rethrows here after its
-            // failed() handler already recorded the failure — swallow and keep
-            // dispatching, or the first bad recipient strands every one after
-            // it as 'queued' and the broadcast never leaves 'sending' (retry and
-            // send both refuse that state, so there would be no way out).
+        $inline = $this->runsInline();
+        $settings = (array) config('trigger-engage-server.broadcasts', []);
+
+        // Too many to send inside one request before it is killed: leave them
+        // queued and engage:tick sends them in batches.
+        if ($inline && count($recipientIds) > max(0, (int) ($settings['sync_inline_max'] ?? 20))) {
+            return;
+        }
+
+        $send = function () use ($recipientIds, $inline, $settings): void {
+            $deadline = $inline ? microtime(true) + max(1, (int) ($settings['sync_inline_seconds'] ?? 20)) : null;
+
             foreach ($recipientIds as $id) {
-                try {
-                    SendBroadcastRecipient::dispatch($id);
-                } catch (\Throwable $exception) {
-                    report($exception);
+                if ($deadline !== null && microtime(true) >= $deadline) {
+                    return; // A slow provider: the tick sends the rest.
                 }
+                $this->dispatchOne($id);
             }
         };
 
         $afterResponse ? app()->terminating($send) : $send();
+    }
+
+    /**
+     * On the sync queue a job that throws rethrows here after its failed()
+     * handler already recorded the failure. Swallow it and keep going, or the
+     * first bad recipient would stop every one after it.
+     */
+    protected function dispatchOne(int $id): void
+    {
+        try {
+            SendBroadcastRecipient::dispatch($id);
+        } catch (\Throwable $exception) {
+            report($exception);
+        }
     }
 }

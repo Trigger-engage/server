@@ -31,6 +31,9 @@ class EngageTick extends Command
         $this->cancelFinishedGoalSubscriptions();
         $this->collectExpoPushReceipts();
         [$winners] = $this->isolatedResult(fn () => $broadcasts->sendDueWinners(), [0, 0]);
+        // After the winners, so a winner sent just now on a sync queue starts
+        // going out in this same run.
+        [$broadcastSends, $cutOff, $givenUp] = $this->isolatedResult(fn () => $broadcasts->resumeStalled(), [0, 0, 0]);
 
         // Behavioural audiences whose conditions are time-bound (e.g. "inactive
         // for 14 days") drift purely as time passes, so sweep stale ones here.
@@ -54,7 +57,7 @@ class EngageTick extends Command
             $this->isolated(fn () => $eventWaits->resolveTimeout((int) $waitId));
         }
 
-        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s).");
+        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s), sent or re-dispatched {$broadcastSends} broadcast recipient(s), settled {$cutOff} cut-off send(s), gave up on {$givenUp} stale recipient(s).");
 
         return self::SUCCESS;
     }

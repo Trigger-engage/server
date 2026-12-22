@@ -159,8 +159,9 @@ after they say yes. Clients see the tools marked destructive, so they ask before
 | `send_broadcast_winner` | How many are waiting for the winner, each version's test results, the version going out (the leader unless `version` names another) with its subject and the start of its message | Sends that version to everyone the A/B test group held back, as the delivery report's button does; once only. Refused with no leader and no `version`. A new leader voids a confirmation given for "the leader" |
 | `retry_broadcast_failures` | How many failed and why | Sends again to the people it failed for (not the skipped) |
 
-Broadcast sends are dispatched after the response goes out, so a large audience on a sync queue doesn't
-hold the agent's request open. Follow progress with `get_broadcast`. Every action is recorded in the
+Broadcast sends are dispatched after the response goes out, so the agent's request isn't held open. On a
+sync queue a send to more than 20 people is left to `engage:tick`, which sends about 100 a minute. Follow
+progress with `get_broadcast`. Every action is recorded in the
 audit trail.
 
 ## Privacy

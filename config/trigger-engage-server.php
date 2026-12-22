@@ -73,4 +73,23 @@ return [
         'give_up_after_hours' => (int) env('TRIGGER_ENGAGE_STALLED_RUN_GIVE_UP_HOURS', 72),
         'per_tick' => (int) env('TRIGGER_ENGAGE_STALLED_RUNS_PER_TICK', 500),
     ],
+
+    // Broadcasts. On a sync queue each send runs inside the process that
+    // dispatches it, and a web request is killed after a minute or so. A send
+    // to up to `sync_inline_max` people still goes out at once (stopping after
+    // `sync_inline_seconds` if the provider is slow); a bigger one stays
+    // queued, and engage:tick sends it `per_tick` at a time, stopping each run
+    // after `tick_seconds` so it ends before the next one starts. On a real
+    // queue the tick only steps in once a broadcast's recipients have not
+    // moved for `stalled_after_minutes`, which means their jobs were lost. A
+    // send stalled for longer than `give_up_after_hours` is not resumed: its
+    // remaining recipients fail with a reason, and a person can retry them.
+    'broadcasts' => [
+        'sync_inline_max' => (int) env('TRIGGER_ENGAGE_BROADCAST_SYNC_INLINE_MAX', 20),
+        'sync_inline_seconds' => (int) env('TRIGGER_ENGAGE_BROADCAST_SYNC_INLINE_SECONDS', 20),
+        'per_tick' => (int) env('TRIGGER_ENGAGE_BROADCAST_SENDS_PER_TICK', 100),
+        'tick_seconds' => (int) env('TRIGGER_ENGAGE_BROADCAST_TICK_SECONDS', 40),
+        'stalled_after_minutes' => (int) env('TRIGGER_ENGAGE_BROADCAST_STALLED_AFTER_MINUTES', 10),
+        'give_up_after_hours' => (int) env('TRIGGER_ENGAGE_BROADCAST_GIVE_UP_HOURS', 24),
+    ],
 ];
