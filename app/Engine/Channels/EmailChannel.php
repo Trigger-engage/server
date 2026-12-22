@@ -12,12 +12,14 @@ use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\Person;
 use TriggerEngage\Server\Models\RunStep;
 use TriggerEngage\Server\Models\Template;
+use TriggerEngage\Server\Services\EmailTracking;
 
 class EmailChannel
 {
     public function __construct(
         protected TemplateRenderer $renderer,
         protected EmailLayoutRenderer $layouts,
+        protected EmailTracking $tracking,
     ) {}
 
     /**
@@ -85,7 +87,9 @@ class EmailChannel
                 ->to($person->email)
                 ->send(new TemplatedMail(
                     renderedSubject: $subject,
-                    renderedBody: $body,
+                    // The stored body stays untracked, so viewing it in the
+                    // dashboard is never counted as an open.
+                    renderedBody: $this->tracking->apply($body, $message),
                     fromAddress: $template->from_address,
                     fromName: $template->from_name,
                     replyToAddress: filled($settings['reply_to'] ?? null) ? (string) $settings['reply_to'] : null,

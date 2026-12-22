@@ -69,8 +69,20 @@ up — `engage:tick` polls Expo for receipts instead. What it needs is the
 scheduler actually running; if it is not, Expo pushes stall at *sent*. Expo
 reports delivery only, so **Opened** and **Clicked** stay empty for that channel.
 
-Email is sent over SMTP, which reports no delivery, open, or click callbacks, so
-email messages show as **sent** and do not advance the funnel on their own.
+**Email opens and clicks are recorded by Trigger Engage itself.** Each email
+goes out with a 1x1 image and with its links pointed at a signed redirect, so
+**Opened** and **Clicked** fill in whatever the provider. A click also counts
+as an open, since many mail apps block images. Apple Mail loads images for
+privacy before anyone reads the email, so treat opens as a high estimate and
+clicks as the firmer number. The copy stored on the message has no tracking in
+it, so viewing a message in the dashboard never counts as an open.
+
+**Delivered and bounced for email come from ZeptoMail.** Add the channel's
+webhook URL to the ZeptoMail Mail Agent (the Channels page shows it) and email
+moves from *sent* to *delivered* or *bounced*. An event is matched to its
+message by ZeptoMail's request id, or the first time by recipient and subject.
+Events for mail Trigger Engage did not send, such as the host app's own
+password resets, are noted and left alone.
 
 ## Notes
 

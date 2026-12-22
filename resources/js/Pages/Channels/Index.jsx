@@ -8,7 +8,7 @@ const DRIVERS = {
     sms: [['termii', 'Termii'], ['log', 'Log (development)']],
     push: [['onesignal', 'OneSignal'], ['expo', 'Expo'], ['log', 'Log (development)']],
 };
-const DRIVER_LABELS = { smtp: 'SMTP', termii: 'Termii', onesignal: 'OneSignal', expo: 'Expo', log: 'Log' };
+const DRIVER_LABELS = { smtp: 'SMTP', zeptomail: 'ZeptoMail', termii: 'Termii', onesignal: 'OneSignal', expo: 'Expo', log: 'Log' };
 
 // The credential fields each driver takes. Secrets are never sent back to the
 // browser: on edit, a blank secret keeps the stored one.
@@ -19,6 +19,7 @@ const FIELDS = {
         { key: 'username', label: 'Username' },
         { key: 'password', label: 'Password', secret: true },
         { key: 'encryption', label: 'Encryption', options: [['tls', 'TLS'], ['ssl', 'SSL']] },
+        { key: 'webhook_token', label: 'Webhook key', secret: true, placeholder: 'Your ZeptoMail authentication key' },
     ],
     termii: [
         { key: 'base_url', label: 'Base URL', placeholder: 'https://v3.api.termii.com' },
@@ -214,18 +215,28 @@ function DeliveryNote({ channel }) {
 
     if (channel.webhook_url) {
         return <div className="mt-3 rounded-lg bg-white/[0.03] p-3 text-xs text-slate-400">
-            <p>{channel.driver === 'termii'
-                ? 'Set this as the delivery-report URL in Termii so delivered and failed come back:'
-                : 'Add this URL to a OneSignal Event Stream, with the header Authorization: Bearer <your webhook token>:'}</p>
+            {channel.type === 'email' && <p className="mb-2 text-slate-300">Opens and clicks are counted in every email this channel sends.</p>}
+            <p>{channel.type === 'email'
+                ? 'To see delivered and bounced as well, add this URL as a webhook on your ZeptoMail Mail Agent, with the delivered, bounce, open and click events turned on:'
+                : channel.driver === 'termii'
+                    ? 'Set this as the delivery-report URL in Termii so delivered and failed come back:'
+                    : 'Add this URL to a OneSignal Event Stream, with the header Authorization: Bearer <your webhook token>:'}</p>
             <div className="mt-2 flex items-center gap-2">
                 <code className="min-w-0 flex-1 truncate text-slate-200" title={channel.webhook_url}>{channel.webhook_url}</code>
                 <button type="button" onClick={copy} className="shrink-0 rounded-md bg-white/5 px-2 py-1 text-slate-200 hover:bg-white/10">{copied ? 'Copied' : 'Copy'}</button>
             </div>
+            {channel.type === 'email' && <p className="mt-2">{emailKeyNote(channel)}</p>}
         </div>;
     }
-    if (channel.driver === 'smtp') return <p className="mt-3 text-xs text-slate-400">SMTP reports sent or failed only. It has no delivery receipts, so Delivered stays empty.</p>;
     if (channel.driver === 'expo') return <p className="mt-3 text-xs text-slate-400">Delivery receipts are fetched from Expo automatically.</p>;
     return null;
+}
+
+function emailKeyNote(channel) {
+    if (channel.secrets?.includes('webhook_token')) return 'Use this channel’s webhook key as the Mail Agent’s authentication key.';
+    if (channel.webhook_key_from_env) return 'Use the value of TRIGGER_ENGAGE_EMAIL_WEBHOOK_KEY as the Mail Agent’s authentication key.';
+    if (channel.driver === 'smtp') return 'Save a webhook key on this channel first, then use the same key as the Mail Agent’s authentication key.';
+    return 'Set TRIGGER_ENGAGE_EMAIL_WEBHOOK_KEY on the server first, then use the same value as the Mail Agent’s authentication key. Until then, delivery events are turned away.';
 }
 
 function channelSummary(channel) {
