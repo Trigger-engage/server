@@ -112,7 +112,7 @@ A broadcast can test 2–4 versions of its message.
    start as copies of A, and any subject, preheader or body they leave blank sends A's. Layout,
    brand, sender, channel and audience are shared by every version.
 3. Set each version's **weight** and choose how the leader is picked: **open rate** (the default
-   for email), **click rate** (the default for SMS and push), or **goal conversions** (the default
+   for email and push), **click rate** (the default for SMS), or **goal conversions** (the default
    once the broadcast has a goal, see below). Open rates run high because Apple Mail opens
    emails on its own, so the panel says so when open rate is picked.
 4. Read the size hint under the versions. It estimates the smallest gap this audience can
@@ -155,6 +155,13 @@ the chosen metric and gives a verdict:
 | `clear` | 95% confidence or more |
 
 Each version links to its own messages (`/messages?broadcast=<id>&variant=B`).
+
+**Push opens.** Push providers don't report taps, so your app does: every push carries
+`trigger_engage_message_id` in its data, and the app sends it to `POST /client/push-opens` when
+the push is tapped (an embedded host can call `PushOpens::record()` from its own signed-in
+endpoint instead). A tap counts as the push's open and its click, once. **Analytics → Push opens**
+compares every push A/B test on open rate, broadcasts and journey A/B steps alike, next to how
+soon people open, which tells you how long to wait before you pick a winner.
 
 **MCP.** `get_broadcast` returns the results under `ab_test` (with `verdict` and `confidence`)
 and the goal under `goal`. `update_broadcast_draft` takes `goal_event` (an event name; empty

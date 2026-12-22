@@ -203,8 +203,11 @@ function AbResults({ abTest, broadcast, error }) {
         <p className="mt-1 text-xs leading-5 text-slate-400">
             {withGoal && <>Goal: <span className="font-mono">{abTest.goal.event}</span> within {abTest.goal.window_days} {abTest.goal.window_days === 1 ? 'day' : 'days'} of the send. {goalClosing(abTest.goal)} </>}
             {group && `These numbers are from the ${group.percent}% test group. `}
-            Opens and clicks come from your provider's tracking, so they keep coming in for a few days. Rates are out of messages sent.
-            {abTest.metric === 'opened' && ' Open rates run high because Apple Mail opens emails on its own.'}
+            {broadcast.channel === 'push'
+                ? 'An open is a tap on the push, reported by your app, so opens keep coming in as people get to their phones. '
+                : "Opens and clicks come from your provider's tracking, so they keep coming in for a few days. "}
+            Rates are out of messages sent.
+            {abTest.metric === 'opened' && broadcast.channel === 'email' && ' Open rates run high because Apple Mail opens emails on its own.'}
         </p>
         {group && <WinnerSend abTest={abTest} group={group} broadcast={broadcast} error={error} />}
         <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -221,7 +224,7 @@ function AbResults({ abTest, broadcast, error }) {
                         <Mini label="Sent" value={variant.sent} />
                         <Mini label="Delivered" value={variant.delivered} />
                         <Mini label="Opened" value={variant.opened} hint={variant.open_rate !== null ? `${variant.open_rate}%` : null} />
-                        <Mini label="Clicked" value={variant.clicked} hint={variant.click_rate !== null ? `${variant.click_rate}%` : null} />
+                        {broadcast.channel !== 'push' && <Mini label="Clicked" value={variant.clicked} hint={variant.click_rate !== null ? `${variant.click_rate}%` : null} />}
                         <Mini label="Unsubscribed" value={variant.unsubscribed} hint={variant.unsubscribe_rate ? `${variant.unsubscribe_rate}%` : null} warn={variant.unsubscribed > 0} />
                         {withGoal && <Mini label="Converted" value={variant.converted} hint={variant.conversion_rate !== null ? `${variant.conversion_rate}%` : null} />}
                     </dl>

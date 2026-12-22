@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 import Layout, { PageHeader, panelClass } from '../components/Layout';
+import AnalyticsTabs, { RangePicker } from '../components/AnalyticsTabs';
 import { ChannelBars, FunnelBars, TrendChart } from '../components/Charts';
 import { engagePath } from '../lib/engagePath';
 
@@ -8,11 +9,8 @@ export default function Analytics({ workspace, days, ranges, series, totals, fun
 
     return (
         <Layout title="Analytics" workspace={workspace}>
-            <PageHeader eyebrow="Insights" title="Analytics" description="Delivery health and messaging trends over time." action={
-                <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.03] p-1">
-                    {ranges.map((range) => <button key={range} type="button" onClick={() => setRange(range)} className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${days === range ? 'bg-emerald-400 text-slate-950' : 'text-slate-400 hover:text-slate-200'}`}>{range}d</button>)}
-                </div>
-            } />
+            <PageHeader eyebrow="Insights" title="Analytics" description="Delivery health and messaging trends over time." action={<RangePicker ranges={ranges} days={days} onChange={setRange} />} />
+            <AnalyticsTabs current="overview" days={days} />
 
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
                 <Stat label="Messages" total={totals.messages} />

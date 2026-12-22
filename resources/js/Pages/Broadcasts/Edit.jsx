@@ -20,7 +20,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
         settings: broadcast.channel === 'email' ? { ...defaultSettings, ...(broadcast.settings ?? {}) } : broadcast.settings,
         subscription_topic_id: broadcast.subscription_topic_id ?? null,
         variants: (broadcast.variants ?? []).map(({ weight, subject, preheader, body }) => ({ weight, subject, preheader, body })),
-        ab_metric: broadcast.ab_metric ?? (broadcast.channel === 'email' ? 'opened' : 'clicked'),
+        ab_metric: broadcast.ab_metric ?? (broadcast.channel === 'sms' ? 'clicked' : 'opened'),
         ab_test_percent: broadcast.ab_test_percent ?? null,
         ab_winner_after_hours: broadcast.ab_winner_after_hours ?? null,
         goal_event_id: broadcast.goal_event_id ?? null,
@@ -31,7 +31,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
         goal_event_id: eventId,
         // A goal is the best way to pick a winner, so choosing one switches the
         // test to it; dropping the goal falls back to the channel's default.
-        ab_metric: eventId ? 'converted' : (form.data.ab_metric === 'converted' ? (broadcast.channel === 'email' ? 'opened' : 'clicked') : form.data.ab_metric),
+        ab_metric: eventId ? 'converted' : (form.data.ab_metric === 'converted' ? (broadcast.channel === 'sms' ? 'clicked' : 'opened') : form.data.ab_metric),
     });
 
     // Which version the composer is showing. 0 is version A, the broadcast's
@@ -139,7 +139,7 @@ function AbTestPanel({ channel, variants, metric, hasGoal, audience, baselines, 
         <div className="flex flex-wrap items-start justify-between gap-3">
             <div><h2 className="text-lg font-semibold">A/B test</h2><p className="mt-1 text-sm text-slate-500">Each person gets one version. Pick a version to edit it below. Layout, brand and sender are shared by all of them.</p></div>
             <div className="flex items-end gap-4">
-                <label className="text-xs font-medium uppercase tracking-wider text-slate-400">Leader is picked by<select className={`${inputClass} max-w-44`} value={metric} onChange={(e) => onMetricChange(e.target.value)}><option value="opened">Open rate</option><option value="clicked">Click rate</option><option value="converted" disabled={!hasGoal}>{hasGoal ? 'Goal conversions' : 'Goal conversions (set a goal)'}</option></select></label>
+                <label className="text-xs font-medium uppercase tracking-wider text-slate-400">Leader is picked by<select className={`${inputClass} max-w-44`} value={metric} onChange={(e) => onMetricChange(e.target.value)}><option value="opened">Open rate</option>{(channel !== 'push' || metric === 'clicked') && <option value="clicked">Click rate</option>}<option value="converted" disabled={!hasGoal}>{hasGoal ? 'Goal conversions' : 'Goal conversions (set a goal)'}</option></select></label>
                 {editable && <button type="button" onClick={() => onChange([])} className="pb-2 text-xs text-slate-500 hover:text-rose-300">Turn off test</button>}
             </div>
         </div>

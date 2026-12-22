@@ -187,7 +187,6 @@ class BroadcastVariants
             ->keyBy('variant');
 
         $metric = $broadcast->abMetric();
-        $rateKey = self::RATE_KEYS[$metric];
 
         $variants = $broadcast->variants->map(function (BroadcastVariant $variant) use ($rows, $broadcast) {
             $row = $rows->get($variant->key);
@@ -203,8 +202,7 @@ class BroadcastVariants
 
         return [
             'metric' => $metric,
-            'leading' => $this->leading($variants, $rateKey),
-            ...$this->confidence($variants, $metric),
+            ...$this->compare($variants, $metric),
             'goal' => $this->goalDescription($broadcast),
             'variants' => $variants->all(),
             'test_group' => $this->testGroup($broadcast),
@@ -243,11 +241,26 @@ class BroadcastVariants
      */
     public function baselines(Broadcast $broadcast): array
     {
+        $typical = $broadcast->channel === 'push'
+            ? ['opened' => 0.05, 'clicked' => 0.05, 'source' => 'typical']
+            : ['opened' => 0.25, 'clicked' => 0.03, 'source' => 'typical'];
+        $since = now()->subDays(90);
+
+        if ($broadcast->channel === 'push') {
+            // Push opens exist only since the app started reporting taps;
+            // counting the pushes before that would drag the rate to zero.
+            $firstOpen = PushOpenReport::trackingSince($broadcast->workspace_id);
+            if (! $firstOpen) {
+                return $typical;
+            }
+            $since = $firstOpen->greaterThan($since) ? $firstOpen : $since;
+        }
+
         $row = DB::table('messages')
             ->where('workspace_id', $broadcast->workspace_id)
             ->where('channel', $broadcast->channel)
             ->whereNotNull('sent_at')
-            ->where('sent_at', '>=', now()->subDays(90))
+            ->where('sent_at', '>=', $since)
             ->selectRaw('count(*) as sent, count(opened_at) as opened, count(clicked_at) as clicked')
             ->first();
 
@@ -260,7 +273,7 @@ class BroadcastVariants
             ];
         }
 
-        return ['opened' => 0.25, 'clicked' => 0.03, 'source' => 'typical'];
+        return $typical;
     }
 
     public const RATE_KEYS = ['opened' => 'open_rate', 'clicked' => 'click_rate', 'converted' => 'conversion_rate'];
@@ -375,6 +388,23 @@ class BroadcastVariants
             'auto_after_hours' => $hours,
             'auto_due_at' => $hours && $broadcast->started_at ? $broadcast->started_at->copy()->addHours($hours)->toIso8601String() : null,
             'auto_skipped_at' => $broadcast->ab_winner_auto_skipped_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Which version is ahead on a metric and how sure we can be of it. Each
+     * version needs `sent`, the metric's count and its rate (`open_rate`,
+     * `click_rate` or `conversion_rate`). The push open report uses this
+     * for journey A/B steps too.
+     *
+     * @param  Collection<int, array<string, mixed>>  $variants
+     * @return array{leading: string|null, verdict: string, confidence: int|null}
+     */
+    public function compare(Collection $variants, string $metric): array
+    {
+        return [
+            'leading' => $this->leading($variants, self::RATE_KEYS[$metric]),
+            ...$this->confidence($variants, $metric),
         ];
     }
 
