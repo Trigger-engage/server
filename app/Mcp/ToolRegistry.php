@@ -3,6 +3,7 @@
 namespace TriggerEngage\Server\Mcp;
 
 use TriggerEngage\Server\Mcp\Tools\Analytics\GetAnalytics;
+use TriggerEngage\Server\Mcp\Tools\Analytics\GetPushOpens;
 use TriggerEngage\Server\Mcp\Tools\Automations\GetAutomation;
 use TriggerEngage\Server\Mcp\Tools\Automations\ListAutomations;
 use TriggerEngage\Server\Mcp\Tools\Broadcasts\GetBroadcast;
@@ -72,6 +73,7 @@ class ToolRegistry
         ListBroadcasts::class,
         GetBroadcast::class,
         GetAnalytics::class,
+        GetPushOpens::class,
         DiagnoseDelivery::class,
         // Drafting: offered only when the caller may write. Nothing here
         // reaches a person; someone publishes or sends from the dashboard.

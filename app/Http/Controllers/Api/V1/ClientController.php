@@ -4,16 +4,19 @@ namespace TriggerEngage\Server\Http\Controllers\Api\V1;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 use TriggerEngage\Server\Engine\SegmentManager;
 use TriggerEngage\Server\Http\Controllers\Controller;
 use TriggerEngage\Server\Models\ApiKey;
 use TriggerEngage\Server\Models\Person;
 use TriggerEngage\Server\Services\Ingest;
+use TriggerEngage\Server\Services\PushOpens;
 
 /**
  * What an app may do with a publishable client key: record events, set its
- * own person's properties, and register that person's push token. A verified
+ * own person's properties, register that person's push token and report
+ * that they tapped one of their pushes. A verified
  * person (see AuthenticateClient) acts on their own profile only; without
  * one, events land on an anonymous device profile that is merged in when the
  * app identifies.
@@ -106,6 +109,28 @@ class ClientController extends Controller
         $this->saveTokens($person, $tokens);
 
         return response()->json(['removed' => true, 'tokens' => count($tokens)]);
+    }
+
+    /**
+     * The person tapped a push. The id is `trigger_engage_message_id` from the
+     * push's data; only a push sent to this person counts, and only once.
+     */
+    public function pushOpened(Request $request, PushOpens $opens): JsonResponse
+    {
+        $externalId = $this->requirePerson($request);
+        $data = $request->validate([
+            'message_id' => ['required', 'integer', 'min:1'],
+            'opened_at' => ['nullable', 'date'],
+        ]);
+
+        $counted = $opens->record(
+            $request->attributes->get('workspace'),
+            (int) $data['message_id'],
+            $externalId,
+            isset($data['opened_at']) ? Carbon::parse($data['opened_at']) : null,
+        );
+
+        return response()->json(['counted' => $counted === true], 202);
     }
 
     protected function validatedToken(Request $request): string

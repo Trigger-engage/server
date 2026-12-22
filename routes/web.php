@@ -11,6 +11,7 @@ use TriggerEngage\Server\Http\Controllers\Web\DashboardController;
 use TriggerEngage\Server\Http\Controllers\Web\EventDefinitionController;
 use TriggerEngage\Server\Http\Controllers\Web\MessageController;
 use TriggerEngage\Server\Http\Controllers\Web\PersonController;
+use TriggerEngage\Server\Http\Controllers\Web\PushOpenReportController;
 use TriggerEngage\Server\Http\Controllers\Web\RunController;
 use TriggerEngage\Server\Http\Controllers\Web\SegmentController;
 use TriggerEngage\Server\Http\Controllers\Web\SubscriptionTopicController;
@@ -18,6 +19,7 @@ use TriggerEngage\Server\Http\Controllers\Web\TemplateController;
 
 Route::get('/', DashboardController::class)->name('dashboard');
 Route::get('/analytics', AnalyticsController::class)->name('analytics.index');
+Route::get('/analytics/push-opens', PushOpenReportController::class)->name('analytics.push-opens');
 Route::get('/events', [EventDefinitionController::class, 'index'])->name('events.index');
 Route::post('/events', [EventDefinitionController::class, 'store'])->name('events.store');
 Route::get('/people', [PersonController::class, 'index'])->name('people.index');

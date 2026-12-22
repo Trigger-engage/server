@@ -230,6 +230,15 @@ except `email`, `phone`, push tokens and the last-seen fields, which an app can'
 Needs a person. `{"token": "ExponentPushToken[…]"}` adds the token to the person's
 `expo_push_tokens` (the newest 10 are kept) or removes it, for example on log-out.
 
+### `POST /client/push-opens`
+
+Needs a person. Send it when the person taps a push: `{"message_id": 123}`, where the id is
+`trigger_engage_message_id` from the push's `data`, and optionally `opened_at` if the app is
+reporting a tap from earlier. Only a push sent to that person counts, and only its first tap; the
+tap is the push's open and its click. `202` → `{"counted": true}` (`false` for a repeat, or an
+id that isn't this person's push). Embedded hosts that already know who is signed in can call
+`TriggerEngage\Server\Services\PushOpens::record()` from their own endpoint instead.
+
 ### Signing the person id
 
 ```php
