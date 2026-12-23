@@ -776,3 +776,19 @@ browser push, but journeys and broadcasts could only reach the phone apps.
 - **Push opens.** `messages.opened_via` records `app` or `browser`; `POST /client/push-opens` and
   `PushOpens::record()` take `via`. The Push opens report adds "Phone or browser".
 - Tests: `WebPushTest` (12).
+
+## A broadcast to a large audience starts instead of failing (v0.2.0)
+
+Fixed 2026-12-23. Sending a broadcast to 26,582 people failed with a 500 and the broadcast stayed
+a draft.
+
+- **Cause.** `BroadcastSender::send()` wrote every recipient row in one `insert ignore`, six
+  bound values a person. MySQL refuses a prepared statement with more than 65,535 placeholders
+  (error 1390), so any audience over 10,922 people could not be sent. The insert sits in the
+  send's transaction, so nothing was written and nobody was emailed.
+- **Fix.** The rows go in batches of `BroadcastSender::WRITE_CHUNK` (1,000), still inside the
+  one transaction. Segment membership writes already did this (`SegmentManager::WRITE_CHUNK`).
+- **Not affected.** Retrying failures and sending an A/B winner pass recipient ids through
+  `whereKey()`, which writes integer keys into the SQL rather than binding them.
+- Tests: `BroadcastLargeAudienceTest` (2), 11,000 people with and without a test group. SQLite's
+  limit is lower than MySQL's (32,766), so both fail there without the fix.
