@@ -28,6 +28,8 @@ class BroadcastSender
      */
     public function send(Broadcast $broadcast, bool $afterResponse = false): int
     {
+        $this->refuseUnusableLinks($broadcast);
+
         $recipientIds = DB::transaction(function () use ($broadcast): array {
             $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
 
@@ -74,6 +76,8 @@ class BroadcastSender
     /** Queue a finished broadcast's failed recipients again. */
     public function retryFailed(Broadcast $broadcast, bool $afterResponse = false): int
     {
+        $this->refuseUnusableLinks($broadcast);
+
         $recipientIds = DB::transaction(function () use ($broadcast): array {
             $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
             if ($locked->status !== 'completed') {
@@ -106,6 +110,8 @@ class BroadcastSender
      */
     public function sendWinner(Broadcast $broadcast, string $variant, bool $afterResponse = false): int
     {
+        $this->refuseUnusableLinks($broadcast);
+
         $recipientIds = DB::transaction(function () use ($broadcast, $variant): array {
             $locked = Broadcast::query()->with('variants')->lockForUpdate()->findOrFail($broadcast->id);
 
@@ -166,7 +172,8 @@ class BroadcastSender
                     $this->sendWinner($broadcast, $leading);
                     $sent++;
                 } catch (ValidationException) {
-                    // A person sent it between the query and here.
+                    // A person sent it between the query and here, or email
+                    // is on hold and the next run tries again.
                 }
             });
 
@@ -203,6 +210,10 @@ class BroadcastSender
         $perTick = max(1, (int) ($settings['per_tick'] ?? 100));
         $deadline = microtime(true) + max(1, (int) ($settings['tick_seconds'] ?? 40));
         $inline = $this->runsInline();
+        // An email sent from here would carry links only this server can
+        // open, so email broadcasts wait, queued, until that is put right.
+        $links = app(EmailLinks::class);
+        $unusableRoot = $links->unusableRoot();
 
         // Read each broadcast's stall clock before settling anything. Settling
         // a cut-off send writes to its row, and measured after that a send
@@ -219,9 +230,10 @@ class BroadcastSender
         $givenUp = 0;
 
         $broadcasts
-            ->each(function (Broadcast $broadcast) use ($idleSince, $giveUpBefore, $giveUpHours, $perTick, $deadline, $inline, &$resumed, &$givenUp): bool {
+            ->each(function (Broadcast $broadcast) use ($idleSince, $giveUpBefore, $giveUpHours, $perTick, $deadline, $inline, $links, $unusableRoot, &$resumed, &$givenUp): bool {
                 $lastMoved = $broadcast->last_moved_at ? Carbon::parse($broadcast->last_moved_at) : $broadcast->started_at;
                 $queued = $broadcast->recipients()->where('status', 'queued');
+                $onHold = $unusableRoot !== null && $broadcast->channel === 'email';
 
                 if ($lastMoved && $lastMoved->lt($giveUpBefore)) {
                     // Too late to send on its own: news from days ago should
@@ -230,6 +242,10 @@ class BroadcastSender
                         'status' => 'failed',
                         'error' => "Not sent: this send stalled for over {$giveUpHours} hours, so it was held back rather than arriving late. Retry to send it now.",
                     ]);
+                } elseif ($onHold) {
+                    if ((clone $queued)->exists()) {
+                        $links->report($unusableRoot);
+                    }
                 } elseif ($resumed < $perTick && microtime(true) < $deadline && ($inline || ! $lastMoved || $lastMoved->lte($idleSince))) {
                     $ids = $queued->orderBy('id')->limit($perTick - $resumed)->pluck('id');
 
@@ -300,6 +316,23 @@ class BroadcastSender
                 $locked->update(['status' => 'completed', 'completed_at' => now()]);
             }
         });
+    }
+
+    /**
+     * Refuse to queue an email whose links would only open on this server,
+     * while the draft, the failures or the held group are still untouched.
+     */
+    protected function refuseUnusableLinks(Broadcast $broadcast): void
+    {
+        if ($broadcast->channel !== 'email') {
+            return;
+        }
+
+        $links = app(EmailLinks::class);
+
+        if (($root = $links->unusableSendingRoot()) !== null) {
+            throw ValidationException::withMessages(['broadcast' => $links->sendRefusal($root)]);
+        }
     }
 
     /**

@@ -14,6 +14,7 @@ use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\RunStep;
 use TriggerEngage\Server\Models\Template;
+use TriggerEngage\Server\Services\EmailLinks;
 use TriggerEngage\Server\Services\Subscriptions;
 
 class RunEngine
@@ -35,6 +36,7 @@ class RunEngine
         protected PushChannel $push,
         protected EventWaitManager $eventWaits,
         protected Subscriptions $subscriptions,
+        protected EmailLinks $links,
     ) {}
 
     /**
@@ -303,6 +305,12 @@ class RunEngine
             return self::SEND_TERMINAL;
         }
 
+        // Last, so a person who is suppressed or unsubscribed is still
+        // skipped as usual: only an email that would really go out waits.
+        if ($channelType === 'email' && ($root = $this->links->unusableRoot()) !== null) {
+            return $this->holdEmailStep($run, $step, $node, $root);
+        }
+
         $result = match ($channelType) {
             'sms' => $this->sms->send($channel, $template, $person, $context, $step),
             'push' => $this->push->send($channel, $template, $person, $context, $step),
@@ -340,6 +348,63 @@ class RunEngine
         ]);
 
         return self::SEND_TERMINAL;
+    }
+
+    /**
+     * Links in an email sent now would only open on this server, so the step
+     * waits and the run sleeps before looking again: a minute the first time,
+     * then every five. The
+     * attempt the reservation counted goes back: nothing reached the provider.
+     * A step that has waited longer than a stalled run is given fails with the
+     * reason instead, because a welcome that arrives days late does more harm
+     * than none.
+     */
+    protected function holdEmailStep(AutomationRun $run, RunStep $step, array $node, string $root): string
+    {
+        $this->links->report($root);
+
+        $giveUpHours = max(1, (int) config('trigger-engage-server.stalled_runs.give_up_after_hours', 72));
+
+        if ($step->executed_at && $step->executed_at->lt(now()->subHours($giveUpHours))) {
+            $step->update([
+                'status' => 'failed',
+                'error' => $this->links->gaveUpReason($giveUpHours),
+                'next_attempt_at' => null,
+            ]);
+
+            return $this->failureOutcome($node);
+        }
+
+        $reason = $this->links->waitingReason($root);
+        $wakeAt = now()->addMinutes($step->error === $reason ? EmailLinks::RECHECK_MINUTES : EmailLinks::FIRST_RECHECK_MINUTES);
+
+        $step->update([
+            'status' => 'retrying',
+            'attempts' => max(0, $step->attempts - 1),
+            'error' => $reason,
+            'next_attempt_at' => $wakeAt,
+        ]);
+
+        $updated = AutomationRun::query()
+            ->whereKey($run->id)
+            ->where('status', AutomationRun::STATUS_RUNNING)
+            ->update([
+                'status' => AutomationRun::STATUS_WAITING,
+                'wake_at' => $wakeAt,
+            ]);
+
+        if (! $updated) {
+            $step->update([
+                'status' => 'skipped',
+                'output' => ['reason' => 'automation goal reached'],
+                'error' => null,
+                'next_attempt_at' => null,
+            ]);
+
+            return self::SEND_BLOCKED;
+        }
+
+        return self::SEND_WAITING;
     }
 
     /**

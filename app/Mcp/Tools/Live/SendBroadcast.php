@@ -12,6 +12,7 @@ use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Services\BroadcastAudience;
 use TriggerEngage\Server\Services\BroadcastSender;
 use TriggerEngage\Server\Services\BroadcastVariants;
+use TriggerEngage\Server\Services\EmailLinks;
 
 class SendBroadcast extends Tool
 {
@@ -75,6 +76,10 @@ class SendBroadcast extends Tool
 
         if ($this->audience->estimate($subject)['sendable'] === 0) {
             throw new ToolError("Nobody in segment \"{$subject->segment->name}\" can receive this {$subject->channel}: everyone would be skipped. See get_broadcast for why.");
+        }
+
+        if ($subject->channel === 'email' && ($root = app(EmailLinks::class)->unusableSendingRoot()) !== null) {
+            throw new ToolError(app(EmailLinks::class)->sendRefusal($root));
         }
     }
 

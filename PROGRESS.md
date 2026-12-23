@@ -792,3 +792,38 @@ a draft.
   `whereKey()`, which writes integer keys into the SQL rather than binding them.
 - Tests: `BroadcastLargeAudienceTest` (2), 11,000 people with and without a test group. SQLite's
   limit is lower than MySQL's (32,766), so both fail there without the fix.
+
+## Email waits when its links would only open on the server (v0.2.0)
+
+Fixed 2026-12-23. A broadcast went out with every button, the open image and the unsubscribe
+link pointing at `http://localhost/api.example.com/...`.
+
+- **Cause.** Links in an email come from Laravel's URL generator. A web request links from the
+  address it came in on. A worker or the scheduler has no request, so Laravel builds one from
+  `APP_URL`, and a value with no scheme (`api.example.com`) is read as a path on localhost. Test
+  sends and small sends from the dashboard looked right while everything `engage:tick` sent was
+  wrong.
+- **Fix.** `EmailLinks` answers one question: would links built here open for the reader. While
+  they would not:
+  - a send, a retry of failures and an A/B winner are refused before anyone is queued, in the
+    dashboard and in the live MCP tools, so a draft stays a draft;
+  - `SendBroadcastRecipient` leaves an email recipient `queued`, and `resumeStalled()` skips
+    email broadcasts;
+  - an automation email step waits (`retrying`, run `waiting`). It looks again after a minute,
+    then every five, and spends none of its retry attempts. Past
+    `stalled_runs.give_up_after_hours` it fails with the reason;
+  - `EmailChannel::send()` fails the message rather than hand it to the provider, for a caller
+    that skips the checks above;
+  - the dashboard says why on every page, and the log gets one error a minute.
+
+  SMS and push keep going. Held email sends by itself once the address is right.
+- **A developer's machine.** `local` and `testing` may link to localhost.
+  `TRIGGER_ENGAGE_ALLOW_LOCAL_LINKS` decides it for any other environment.
+- **Requests that arrive on localhost.** With the calling app on the same machine and a sync
+  queue, an event posted to `http://localhost/api/v1/events` built localhost links into the
+  email it set off. That email now waits for the next scheduler run and goes out with the
+  `APP_URL` address. The same holds for a send from a dashboard opened on localhost.
+- **Dashboard.** A refused send shows its reason on the broadcasts list and in the composer;
+  neither page had anywhere to show one. A held step on the run page reads "on hold · not tried
+  yet" in amber. The broadcast report's pending figure reads "On hold".
+- Tests: `EmailLinkGuardTest` (14) and one in `McpLiveActionsTest`.

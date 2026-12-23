@@ -20,7 +20,7 @@ const navigation = [
 ];
 
 export default function Layout({ title, workspace, children }) {
-    const { flash, backLink } = usePage().props;
+    const { flash, backLink, emailHold } = usePage().props;
     const url = usePage().url.split('?')[0];
     const [mobileOpen, setMobileOpen] = useState(false);
     const active = (item) => item.exact ? url === item.href : url === item.href || url.startsWith(`${item.href}/`);
@@ -56,6 +56,10 @@ export default function Layout({ title, workspace, children }) {
             </header>
 
             <main className="mx-auto max-w-[1500px] px-4 py-7 sm:px-6 lg:px-8 lg:py-9">
+                {emailHold && <div role="alert" className="mb-6 rounded-xl border border-amber-400/30 bg-amber-400/8 px-4 py-3 text-sm text-amber-100">
+                    <p className="font-semibold text-amber-200">{emailHold.title}</p>
+                    {emailHold.lines.map((line) => <p key={line} className="mt-1.5 break-words leading-relaxed text-amber-100/90">{line}</p>)}
+                </div>}
                 {flash?.success && <div className="mb-6 rounded-xl border border-emerald-400/25 bg-emerald-400/8 px-4 py-3 text-sm text-emerald-200">{flash.success}</div>}
                 {flash?.error && <div className="mb-6 rounded-xl border border-rose-400/25 bg-rose-400/8 px-4 py-3 text-sm text-rose-200">{flash.error}</div>}
                 {children}

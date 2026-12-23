@@ -31,6 +31,17 @@ return [
         'clicks' => (bool) env('TRIGGER_ENGAGE_TRACK_CLICKS', true),
     ],
 
+    // Links in an email (click redirect, open image, unsubscribe) are built
+    // from the address Laravel knows this site by. A worker or the scheduler
+    // takes that from APP_URL, and one that is not a full address makes every
+    // link start with http://localhost. Email is held while that is the case,
+    // and the dashboard says so. On a developer's machine a localhost link is
+    // the right one, so the local and testing environments are let through;
+    // set this to true or false to decide it for any other environment.
+    'links' => [
+        'allow_local' => env('TRIGGER_ENGAGE_ALLOW_LOCAL_LINKS'),
+    ],
+
     // Signs ZeptoMail's delivery webhooks for an email channel that has no
     // webhook token of its own, such as one that sends through the host
     // app's mailer.

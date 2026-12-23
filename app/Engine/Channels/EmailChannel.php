@@ -12,6 +12,7 @@ use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\Person;
 use TriggerEngage\Server\Models\RunStep;
 use TriggerEngage\Server\Models\Template;
+use TriggerEngage\Server\Services\EmailLinks;
 use TriggerEngage\Server\Services\EmailTracking;
 
 class EmailChannel
@@ -20,6 +21,7 @@ class EmailChannel
         protected TemplateRenderer $renderer,
         protected EmailLayoutRenderer $layouts,
         protected EmailTracking $tracking,
+        protected EmailLinks $links,
     ) {}
 
     /**
@@ -67,6 +69,16 @@ class EmailChannel
 
         if ($message->status === 'sent') {
             return ['message' => $message, 'warnings' => $warnings];
+        }
+
+        // The broadcast job and the run engine hold an email before it gets
+        // here. This is for any caller that does not: an email whose links
+        // only open on this server is never handed to the provider.
+        if (($root = $this->links->unusableRoot()) !== null) {
+            $this->links->report($root);
+            $message->update(['status' => 'failed', 'error' => $this->links->notSentReason($root)]);
+
+            return ['message' => $message->refresh(), 'warnings' => $warnings];
         }
 
         $message->update([

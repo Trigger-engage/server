@@ -14,6 +14,7 @@ use TriggerEngage\Server\Engine\Channels\SmsChannel;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\Message;
+use TriggerEngage\Server\Services\EmailLinks;
 use TriggerEngage\Server\Services\Subscriptions;
 
 class SendBroadcastRecipient implements ShouldQueue
@@ -26,10 +27,22 @@ class SendBroadcastRecipient implements ShouldQueue
 
     public function __construct(public int $recipientId) {}
 
-    public function handle(EmailChannel $email, SmsChannel $sms, PushChannel $push): void
+    public function handle(EmailChannel $email, SmsChannel $sms, PushChannel $push, EmailLinks $links): void
     {
         $recipient = BroadcastRecipient::query()->with(['person', 'broadcast.template', 'broadcast.channelConfiguration', 'broadcast.segment', 'broadcast.variants'])->find($this->recipientId);
-        if (! $recipient || ! $this->claim($recipient)) {
+        if (! $recipient) {
+            return;
+        }
+
+        // Before the claim, so the recipient stays queued and engage:tick
+        // sends it once links in the email open for the reader again.
+        if ($recipient->broadcast->channel === 'email' && ($root = $links->unusableRoot()) !== null) {
+            $links->report($root);
+
+            return;
+        }
+
+        if (! $this->claim($recipient)) {
             return;
         }
 

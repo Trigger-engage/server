@@ -297,6 +297,17 @@ credentials are encrypted with `APP_KEY`; losing or casually rotating it makes
 those credentials unreadable. `APP_URL` must be the final HTTPS origin because
 it is used when generating signed links such as unsubscribe URLs.
 
+Workers and the scheduler have no request to read the address from, so they
+build every link in an email from `APP_URL`. A value with no scheme
+(`engage.example.com`) is read as a path on localhost, and each link would
+start with `http://localhost/engage.example.com`. Trigger Engage holds email
+while that address is one only the server can open: a send is refused, queued
+broadcast emails and automation emails wait, the dashboard says why on every
+page, and the log carries one error a minute. Push and SMS keep going. Emails
+send by themselves once `APP_URL` is right. The `local` and `testing`
+environments are let through, since a localhost link is correct there; set
+`TRIGGER_ENGAGE_ALLOW_LOCAL_LINKS=true` to allow it in any other environment.
+
 The Compose web service listens on host port `8080` by default. Set
 `HTTP_PORT=127.0.0.1:8080` in `.env` when TLS terminates in a reverse proxy on
 the same machine, or use an appropriate private interface and firewall rule

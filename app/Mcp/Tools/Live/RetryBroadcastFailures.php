@@ -9,6 +9,7 @@ use TriggerEngage\Server\Mcp\ToolError;
 use TriggerEngage\Server\Mcp\Tools\Live\Concerns\ConfirmsLiveAction;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Services\BroadcastSender;
+use TriggerEngage\Server\Services\EmailLinks;
 
 class RetryBroadcastFailures extends Tool
 {
@@ -63,6 +64,10 @@ class RetryBroadcastFailures extends Tool
 
         if (! $subject->recipients()->where('status', 'failed')->exists()) {
             throw new ToolError("Broadcast \"{$subject->name}\" has no failed recipients to retry.");
+        }
+
+        if ($subject->channel === 'email' && ($root = app(EmailLinks::class)->unusableSendingRoot()) !== null) {
+            throw new ToolError(app(EmailLinks::class)->sendRefusal($root));
         }
     }
 

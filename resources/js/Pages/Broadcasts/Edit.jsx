@@ -56,6 +56,10 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
         form.put(engagePath(`broadcasts/${broadcast.id}`), { preserveScroll: true });
     };
 
+    // "Save & send now" saves through the form, then posts the send on its
+    // own, so a refused send comes back on the page and not on the form.
+    const sendError = usePage().props.errors?.broadcast;
+
     const sendNow = () => {
         if (!window.confirm(sendConfirmText({ ...broadcast, name: form.data.name, variants, ab_test_percent: form.data.ab_test_percent }, 'Save your edits and send'))) return;
         form.put(engagePath(`broadcasts/${broadcast.id}`), {
@@ -102,7 +106,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
                     onTestGroupChange={(percent, hours) => form.setData({ ...form.data, ab_test_percent: percent, ab_winner_after_hours: hours })} /></>}
                 footer={({ previewError }) => editable ? <>
                     {broadcast.channel === 'email' && <TestSend broadcast={broadcast} variants={variants} active={active} disabled={form.processing || Boolean(previewError)} saveFirst={(then) => form.put(engagePath(`broadcasts/${broadcast.id}`), { preserveScroll: true, onSuccess: then })} />}
-                    <FieldError message={form.errors.broadcast || Object.values(form.errors)[0] || previewError} />
+                    <FieldError message={form.errors.broadcast || sendError || Object.values(form.errors)[0] || previewError} />
                     <div className="flex flex-wrap justify-end gap-3">
                         <button type="submit" className={secondaryButtonClass} disabled={form.processing || Boolean(previewError)}>{form.processing ? 'Saving…' : 'Save draft'}</button>
                         <button type="button" onClick={sendNow} className={buttonClass} disabled={form.processing || Boolean(previewError)}>Save &amp; send now</button>
