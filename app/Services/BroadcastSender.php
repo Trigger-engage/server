@@ -15,6 +15,9 @@ class BroadcastSender
     /** A recipient whose send was cut off before we heard back from the provider. */
     public const CUT_OFF_ERROR = 'Cut off mid-send, so it may or may not have arrived. A retry could send it twice.';
 
+    /** Recipient rows written per statement when a send starts. */
+    protected const WRITE_CHUNK = 1000;
+
     /**
      * Queue a draft broadcast for every current member of its segment.
      *
@@ -45,15 +48,19 @@ class BroadcastSender
             [$variants, $held] = app(BroadcastVariants::class)->split($locked, $personIds);
             $held = array_flip($held);
 
+            // In batches: one statement for the whole audience binds six
+            // values a person, and MySQL refuses more than 65,535 in one.
             $now = now();
-            $locked->recipients()->insertOrIgnore($personIds->map(fn ($id) => [
-                'broadcast_id' => $locked->id,
-                'person_id' => $id,
-                'variant' => $variants[$id] ?? null,
-                'status' => isset($held[$id]) ? BroadcastRecipient::STATUS_HELD : 'queued',
-                'created_at' => $now,
-                'updated_at' => $now,
-            ])->all());
+            foreach ($personIds->chunk(self::WRITE_CHUNK) as $chunk) {
+                $locked->recipients()->insertOrIgnore($chunk->map(fn ($id) => [
+                    'broadcast_id' => $locked->id,
+                    'person_id' => $id,
+                    'variant' => $variants[$id] ?? null,
+                    'status' => isset($held[$id]) ? BroadcastRecipient::STATUS_HELD : 'queued',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ])->all());
+            }
             $locked->update(['status' => 'sending', 'started_at' => $now]);
 
             return $locked->recipients()->where('status', 'queued')->pluck('id')->all();
