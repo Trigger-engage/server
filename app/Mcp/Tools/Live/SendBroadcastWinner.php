@@ -13,6 +13,7 @@ use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\BroadcastVariant;
 use TriggerEngage\Server\Services\BroadcastSender;
 use TriggerEngage\Server\Services\BroadcastVariants;
+use TriggerEngage\Server\Services\EmailLinks;
 
 class SendBroadcastWinner extends Tool
 {
@@ -106,6 +107,10 @@ class SendBroadcastWinner extends Tool
         if ($this->chosen($subject) === null) {
             throw new ToolError('No version is ahead on '.($subject->abMetric() === 'clicked' ? 'click' : 'open')
                 .' rate yet, so there is no leader to send. Wait for more results, or name the version to send.');
+        }
+
+        if ($subject->channel === 'email' && ($root = app(EmailLinks::class)->unusableSendingRoot()) !== null) {
+            throw new ToolError(app(EmailLinks::class)->sendRefusal($root));
         }
     }
 

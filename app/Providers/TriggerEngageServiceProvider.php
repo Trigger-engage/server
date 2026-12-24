@@ -24,6 +24,7 @@ use TriggerEngage\Server\Http\Middleware\AuthorizeDashboard;
 use TriggerEngage\Server\Http\Middleware\HandleInertiaRequests;
 use TriggerEngage\Server\Http\Middleware\ResolveEmbeddedWorkspace;
 use TriggerEngage\Server\Services\ConfiguredWorkspaceResolver;
+use TriggerEngage\Server\Services\EmailLinks;
 use TriggerEngage\Server\Services\EmbeddedDispatcher;
 
 class TriggerEngageServiceProvider extends ServiceProvider
@@ -40,6 +41,8 @@ class TriggerEngageServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom($this->root.'/config/trigger-engage-server.php', 'trigger-engage-server');
         $this->app->singleton(WorkspaceResolver::class, ConfiguredWorkspaceResolver::class);
+        // One instance, so a long-running worker logs a held send once a minute, not once an email.
+        $this->app->singleton(EmailLinks::class);
         // A host with a web app maps its app links to web pages by binding its own.
         $this->app->bindIf(WebPushLinks::class, WebLinksOnly::class);
 

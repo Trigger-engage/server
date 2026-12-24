@@ -23,7 +23,9 @@ function reasonLabel(error, channel) {
 }
 
 export default function Show({ workspace, broadcast, counts, abTest = null, goal = null, reasons, recipients, filters }) {
-    const { errors } = usePage().props;
+    const { errors, emailHold } = usePage().props;
+    // Email is held while its links would not open for the reader; the note at the top of the page says why.
+    const onHold = Boolean(emailHold) && broadcast.channel === 'email';
     const segments = [
         { key: 'sent', value: counts.sent, bar: 'bg-emerald-400/80' },
         { key: 'skipped', value: counts.skipped, bar: 'bg-amber-400/70' },
@@ -78,7 +80,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                         <Stat label="Skipped" value={counts.skipped} tone="text-amber-200" hint="Expected — no address or unsubscribed" />
                         <Stat label="Failed" value={counts.failed} tone="text-rose-300" hint={counts.failed > 0 ? 'Something broke — see reasons below' : undefined} />
                         {counts.pending > 0
-                            ? <Stat label="Still sending" value={counts.pending} tone="text-slate-300" />
+                            ? <Stat label={onHold ? 'On hold' : 'Still sending'} value={counts.pending} tone={onHold ? 'text-amber-200' : 'text-slate-300'} hint={onHold ? 'Waiting for links that work' : undefined} />
                             : counts.held > 0
                                 ? <Stat label="Waiting for the winner" value={counts.held} tone="text-sky-200" hint={`Of ${counts.total} in the audience`} />
                                 : <Stat label="Total" value={counts.total} tone="text-slate-200" />}

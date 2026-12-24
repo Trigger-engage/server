@@ -176,6 +176,21 @@ class McpLiveActionsTest extends TestCase
         $this->assertStringContainsString('Nobody in segment "All people" can receive this email', $this->toolError($this->key, 'send_broadcast', ['broadcast_id' => $this->draftBroadcast()]));
     }
 
+    public function test_an_email_broadcast_is_refused_while_its_links_would_only_open_on_the_server(): void
+    {
+        $this->identify('ada', ['attributes' => ['email' => 'ada@example.com']]);
+        $id = $this->draftBroadcast();
+        // No scheme: a worker or the scheduler would link to http://localhost/api.example.com.
+        config(['app.url' => 'api.example.com', 'trigger-engage-server.links.allow_local' => false]);
+
+        $error = $this->toolError($this->key, 'send_broadcast', ['broadcast_id' => $id]);
+
+        $this->assertStringContainsString('Nothing was sent.', $error);
+        $this->assertStringContainsString('http://localhost/api.example.com', $error);
+        $this->assertSame('draft', Broadcast::query()->findOrFail($id)->status);
+        Mail::assertNothingSent();
+    }
+
     public function test_publishing_a_draft_changes_the_journey_for_new_runs_only(): void
     {
         $automation = $this->makeAutomation($this->workspace, 'signed_up', [
