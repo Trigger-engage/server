@@ -827,3 +827,20 @@ link pointing at `http://localhost/api.example.com/...`.
   neither page had anywhere to show one. A held step on the run page reads "on hold · not tried
   yet" in amber. The broadcast report's pending figure reads "On hold".
 - Tests: `EmailLinkGuardTest` (14) and one in `McpLiveActionsTest`.
+
+## Delivery, open and click reports find their message through an index (v0.2.0)
+
+Fixed 2026-12-25. While a large broadcast was sending, the provider's reports about it could take
+the host down.
+
+- **Cause.** Each report looks its message up by `provider_message_id`, and the first report about
+  an email by `lower(to_address)`. Neither was indexed, so every lookup read the whole `messages`
+  table. Reports from a large send arrive together, and each held a PHP worker until it finished.
+- **Fix.** Two indexes, `messages_provider_message_id_index` and `messages_to_address_lower_index`.
+  Measured on MySQL 9.5 with 300,000 messages: about 300 ms a lookup before, 1 to 6 ms after.
+- **Added by hand already?** The migration skips an index that exists under the same name.
+- **MariaDB, and MySQL before 8.0.13,** can't index an expression. They get the first index only,
+  so the first report about each email still reads the table there.
+- Building the address index blocks writes to `messages` while it runs (about a second for both
+  indexes at 300,000 rows on a laptop). Run it when no broadcast is sending.
+- Tests: `MessageLookupIndexTest` (2).
