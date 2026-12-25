@@ -18,6 +18,8 @@ class Analytics
 {
     public const RANGES = [7, 14, 30, 90];
 
+    private const EVENTS_BY_DATE = 'event_occurrences_workspace_id_created_at_index';
+
     /**
      * @return array{days: int, series: array<string, mixed>, totals: array<string, mixed>, funnel: array<int, mixed>, channels: array<int, mixed>}
      */
@@ -27,7 +29,7 @@ class Analytics
 
         $messages = fn () => Message::query()->where('workspace_id', $workspace->id);
         $runs = fn () => AutomationRun::query()->where('workspace_id', $workspace->id);
-        $events = fn () => EventOccurrence::query()->where('workspace_id', $workspace->id);
+        $events = fn () => $this->events($workspace);
 
         return [
             'days' => $days,
@@ -48,6 +50,20 @@ class Analytics
             'funnel' => $this->deliveryFunnel($messages(), $days),
             'channels' => $this->channelBreakdown($messages(), $days),
         ];
+    }
+
+    /**
+     * The workspace's events, counted from the date index alone. MySQL puts
+     * too low a price on reading every event in the workspace, so it is told
+     * which index to use.
+     */
+    protected function events(Workspace $workspace): Builder
+    {
+        $events = EventOccurrence::query()->where('workspace_id', $workspace->id);
+
+        return in_array($events->getConnection()->getDriverName(), ['mysql', 'mariadb'], true)
+            ? $events->useIndex(self::EVENTS_BY_DATE)
+            : $events;
     }
 
     /**
