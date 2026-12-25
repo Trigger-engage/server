@@ -844,3 +844,23 @@ the host down.
 - Building the address index blocks writes to `messages` while it runs (about a second for both
   indexes at 300,000 rows on a laptop). Run it when no broadcast is sending.
 - Tests: `MessageLookupIndexTest` (2).
+
+## Lookups on tables that only grow use an index (v0.2.0)
+
+Added 2026-12-25. Events, messages, runs and steps are never deleted, and several lookups read all
+of one table to find a few rows, so they got slower every week.
+
+- **Starting a run** that waits for an event or has a goal finds the newest event in the workspace.
+- **`engage:tick`** looks for unfinished sends and finished runs' goals every minute.
+- **The dashboard and Analytics** count the last few days.
+
+Six indexes cover them. `Analytics` also names the index for its event counts on MySQL and MariaDB:
+MySQL costs that query wrongly and reads every event otherwise. So run the migration in the same
+deploy, or Analytics fails with "Key doesn't exist".
+
+- **Measured** on MySQL 9.5 with 200,000 events, 16,000 messages, 12,000 runs and 40,000 steps:
+  Analytics for 30 days goes from 1,032 ms to 112, finding the newest event from 24 ms to 0.1, and
+  the tick's search for unfinished sends from 16 ms to 0.2.
+- **Rolling back on MySQL.** Creating the `automation_runs` index makes MySQL drop the one it had
+  made for the `workspace_id` foreign key, so `down()` puts that one back first.
+- Tests: `GrowingTableIndexTest` (4).
