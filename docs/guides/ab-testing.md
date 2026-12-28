@@ -203,6 +203,12 @@ the broadcast started and the test group has finished. If no version is ahead at
 (no opens or clicks yet, or a tie), nothing is sent on its own: the report says so and the
 choice is left to you.
 
+**Pausing.** Press **Pause** next to the send button to stop the winner going out on its own.
+The held people get nothing while the broadcast is paused, and you can't send the winner by hand
+until you unpause it. Time spent paused doesn't count towards the hours you set: a 24-hour wait
+paused for 5 hours ends 29 hours after the start. Pausing while the test group is still sending
+holds both the rest of the test group and the winner.
+
 The MCP `get_broadcast` tool returns the held count under `counts.held` and the test group's
 state under `ab_test.test_group`. The MCP draft tools (`create_broadcast_draft`,
 `update_broadcast_draft`) set versions, the test group and the automatic winner through their

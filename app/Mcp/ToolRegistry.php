@@ -21,10 +21,12 @@ use TriggerEngage\Server\Mcp\Tools\Drafts\UpdateBroadcastDraft;
 use TriggerEngage\Server\Mcp\Tools\Drafts\UpdateSegment;
 use TriggerEngage\Server\Mcp\Tools\Drafts\UpdateTemplate;
 use TriggerEngage\Server\Mcp\Tools\Live\PauseAutomation;
+use TriggerEngage\Server\Mcp\Tools\Live\PauseBroadcast;
 use TriggerEngage\Server\Mcp\Tools\Live\PublishAutomation;
 use TriggerEngage\Server\Mcp\Tools\Live\RetryBroadcastFailures;
 use TriggerEngage\Server\Mcp\Tools\Live\SendBroadcast;
 use TriggerEngage\Server\Mcp\Tools\Live\SendBroadcastWinner;
+use TriggerEngage\Server\Mcp\Tools\Live\UnpauseBroadcast;
 use TriggerEngage\Server\Mcp\Tools\Messages\GetMessage;
 use TriggerEngage\Server\Mcp\Tools\Messages\SearchMessages;
 use TriggerEngage\Server\Mcp\Tools\People\GetPerson;
@@ -93,6 +95,8 @@ class ToolRegistry
         PublishAutomation::class,
         PauseAutomation::class,
         SendBroadcast::class,
+        PauseBroadcast::class,
+        UnpauseBroadcast::class,
         SendBroadcastWinner::class,
         RetryBroadcastFailures::class,
     ];

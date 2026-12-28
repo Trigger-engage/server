@@ -96,6 +96,10 @@ class SendBroadcastWinner extends Tool
             throw new ToolError("Broadcast \"{$subject->name}\" is still a draft. Send it with send_broadcast first; the winner goes out after the test.");
         }
 
+        if ($subject->isPaused()) {
+            throw new ToolError("Broadcast \"{$subject->name}\" is paused. Unpause it with unpause_broadcast before sending the winner.");
+        }
+
         if ($this->held($subject) === 0) {
             throw new ToolError("No one in \"{$subject->name}\" is waiting for the winner.");
         }

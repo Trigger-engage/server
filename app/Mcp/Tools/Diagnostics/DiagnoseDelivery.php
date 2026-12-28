@@ -363,6 +363,7 @@ class DiagnoseDelivery extends Tool
             $message = $recipient->message;
             match (true) {
                 in_array($recipient->status, ['skipped', 'failed'], true) => $this->check('Recipient', 'fail', ucfirst($recipient->status).': '.$this->context->redactor->text($recipient->error ?? 'no reason recorded').'.'),
+                $recipient->status === 'queued' && $broadcast->isPaused() => $this->check('Recipient', 'info', 'Not sent yet: the broadcast was paused at '.$this->context->time($broadcast->paused_at).'. It goes to them once someone unpauses it.'),
                 in_array($recipient->status, ['queued', 'sending'], true) => $this->check('Recipient', 'info', 'Still '.$recipient->status.'.'),
                 $message && in_array($message->status, ['failed', 'bounced'], true) => $this->check('Provider result', 'fail', 'Handed to the provider and '.$message->status.': '.$this->context->redactor->text($message->error ?? 'no error recorded').'.'),
                 default => $this->check('Provider result', 'pass', ($message?->status ?? $recipient->status).($message?->delivered_at ? ', delivered '.$this->context->time($message->delivered_at) : ($recipient->sent_at ? ', sent '.$this->context->time($recipient->sent_at) : '')).'.'),

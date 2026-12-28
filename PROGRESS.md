@@ -864,3 +864,26 @@ deploy, or Analytics fails with "Key doesn't exist".
 - **Rolling back on MySQL.** Creating the `automation_runs` index makes MySQL drop the one it had
   made for the `workspace_id` foreign key, so `down()` puts that one back first.
 - Tests: `GrowingTableIndexTest` (4).
+
+## Broadcasts can be paused and unpaused (v0.2.0)
+
+Added 2026-12-28. Once a broadcast started there was no way to stop it.
+
+- **Pause** is on the delivery report and the broadcast list. It asks nothing first, because every
+  minute more people get the message. Everyone not reached yet stays `queued`.
+- **Unpause** confirms, then carries on with the people still queued. Nobody gets it twice. The
+  message and the audience are the ones from when it was first sent.
+- **What pausing can't do.** Messages already sent stay sent, and one on its way to the provider
+  when you press Pause still goes.
+- **A/B tests.** An automatic winner can be paused while it waits. The paused time is added to the
+  wait, and the winner can't be sent by hand until the broadcast is unpaused.
+- **`engage:tick`** gives up on a send that hasn't moved for 24 hours. That clock restarts when a
+  broadcast is unpaused, so a pause of a day or more doesn't lose the people still waiting.
+- **Goals** still count from when the broadcast first started, so people sent to after a long pause
+  have less of the window left.
+- **MCP.** `pause_broadcast` and `unpause_broadcast` are live tools (preview, then confirm).
+  `get_broadcast` returns `paused_at`, and `diagnose_delivery` says when a person is waiting because
+  the broadcast is paused.
+- **Migration.** `paused_at`, `unpaused_at` and `paused_seconds` on `broadcasts`. Pausing needs it;
+  sends already going out finish without it.
+- Tests: `BroadcastPauseTest` (17) and one in `McpLiveActionsTest`.

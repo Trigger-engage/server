@@ -31,7 +31,7 @@ class ListBroadcasts extends Tool
     public function properties(): array
     {
         return [
-            'status' => ['type' => 'string', 'description' => 'e.g. draft, sending, sent.'],
+            'status' => ['type' => 'string', 'description' => 'draft, sending, paused or completed.'],
             'search' => ['type' => 'string', 'description' => 'Only broadcasts whose name contains this text.'],
             ...$this->paginationProperties(),
         ];

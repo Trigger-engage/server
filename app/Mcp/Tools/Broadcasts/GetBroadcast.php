@@ -75,6 +75,7 @@ class GetBroadcast extends Tool
                 'body_truncated' => $truncated,
                 'created_at' => $context->time($broadcast->created_at),
                 'started_at' => $context->time($broadcast->started_at),
+                'paused_at' => $context->time($broadcast->paused_at),
                 'completed_at' => $context->time($broadcast->completed_at),
                 'url' => $context->url($broadcast->isEditable() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
             ],

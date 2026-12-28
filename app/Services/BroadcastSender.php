@@ -80,6 +80,9 @@ class BroadcastSender
 
         $recipientIds = DB::transaction(function () use ($broadcast): array {
             $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
+            if ($locked->isPaused()) {
+                throw ValidationException::withMessages(['broadcast' => 'This broadcast is paused. Unpause it and let it finish, then retry.']);
+            }
             if ($locked->status !== 'completed') {
                 throw ValidationException::withMessages(['broadcast' => 'Wait for the current send to finish before retrying.']);
             }
@@ -101,6 +104,73 @@ class BroadcastSender
     }
 
     /**
+     * Stop a broadcast partway. Recipients not sent to yet stay `queued` (or
+     * `held` for an A/B winner) and nothing picks them up until unpause().
+     * A message already on its way to the provider still goes.
+     *
+     * A broadcast whose test group is through can be paused too, which stops
+     * the winner going out on its own.
+     *
+     * @return int people who are queued and now won't get it until it is unpaused
+     */
+    public function pause(Broadcast $broadcast): int
+    {
+        return DB::transaction(function () use ($broadcast): int {
+            $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
+
+            if ($locked->isPaused()) {
+                throw ValidationException::withMessages(['broadcast' => 'This broadcast is already paused.']);
+            }
+            if (! $locked->canBePaused()) {
+                throw ValidationException::withMessages(['broadcast' => "This broadcast isn't going out right now, so there is nothing to pause."]);
+            }
+
+            $locked->update(['status' => 'paused', 'paused_at' => now()]);
+
+            return $locked->recipients()->where('status', 'queued')->count();
+        });
+    }
+
+    /**
+     * Carry on from where pause() stopped. Only people still queued are sent
+     * to, so nobody it already reached gets it again.
+     *
+     * @return int people it is now going out to
+     */
+    public function unpause(Broadcast $broadcast, bool $afterResponse = false): int
+    {
+        $this->refuseUnusableLinks($broadcast);
+
+        $recipientIds = DB::transaction(function () use ($broadcast): array {
+            $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
+
+            if (! $locked->isPaused()) {
+                throw ValidationException::withMessages(['broadcast' => "This broadcast isn't paused."]);
+            }
+
+            $now = now();
+            $locked->update([
+                'status' => 'sending',
+                'paused_at' => null,
+                'unpaused_at' => $now,
+                'paused_seconds' => $locked->paused_seconds + max(0, $now->getTimestamp() - $locked->paused_at->getTimestamp()),
+            ]);
+
+            return $locked->recipients()->where('status', 'queued')->pluck('id')->all();
+        });
+
+        // Paused while it waited for an A/B winner: nobody is left to send to
+        // now, so it goes straight back to waiting.
+        $this->completeIfFinished($broadcast->id);
+
+        // On a worker queue the jobs from before the pause ran and did
+        // nothing, so everyone still queued needs a new one.
+        $this->dispatch($recipientIds, $afterResponse);
+
+        return count($recipientIds);
+    }
+
+    /**
      * Send one version to everyone an A/B test group held back. It runs once:
      * the held rows take the version, are marked as the winner's send (so the
      * test's own results stay as they were) and go out like any other send.
@@ -114,6 +184,10 @@ class BroadcastSender
 
         $recipientIds = DB::transaction(function () use ($broadcast, $variant): array {
             $locked = Broadcast::query()->with('variants')->lockForUpdate()->findOrFail($broadcast->id);
+
+            if ($locked->isPaused()) {
+                throw ValidationException::withMessages(['broadcast' => 'This broadcast is paused. Unpause it before you send the winner.']);
+            }
 
             if (! $locked->variants->contains('key', $variant)) {
                 throw ValidationException::withMessages(['variant' => "This broadcast has no version {$variant}."]);
@@ -158,7 +232,7 @@ class BroadcastSender
             ->whereNull('ab_winner_auto_skipped_at')
             ->whereHas('recipients', fn ($query) => $query->where('status', BroadcastRecipient::STATUS_HELD))
             ->get()
-            ->filter(fn (Broadcast $broadcast) => $broadcast->started_at?->copy()->addHours($broadcast->ab_winner_after_hours)->lte(now()))
+            ->filter(fn (Broadcast $broadcast) => $broadcast->winnerDueAt()?->lte(now()))
             ->each(function (Broadcast $broadcast) use ($variants, &$sent, &$skipped): void {
                 $leading = $variants->results($broadcast)['leading'] ?? null;
                 if ($leading === null) {
@@ -172,8 +246,9 @@ class BroadcastSender
                     $this->sendWinner($broadcast, $leading);
                     $sent++;
                 } catch (ValidationException) {
-                    // A person sent it between the query and here, or email
-                    // is on hold and the next run tries again.
+                    // A person sent it, or paused the broadcast, between the
+                    // query and here; or email is on hold and the next run
+                    // tries again.
                 }
             });
 
@@ -231,7 +306,17 @@ class BroadcastSender
 
         $broadcasts
             ->each(function (Broadcast $broadcast) use ($idleSince, $giveUpBefore, $giveUpHours, $perTick, $deadline, $inline, $links, $unusableRoot, &$resumed, &$givenUp): bool {
+                // Paused since the list above was read.
+                if (Broadcast::query()->whereKey($broadcast->id)->value('status') !== 'sending') {
+                    return true;
+                }
+
                 $lastMoved = $broadcast->last_moved_at ? Carbon::parse($broadcast->last_moved_at) : $broadcast->started_at;
+                // Time spent paused is not a stall: without this, unpausing
+                // after a day would give up on everyone still queued.
+                if ($broadcast->unpaused_at && (! $lastMoved || $broadcast->unpaused_at->gt($lastMoved))) {
+                    $lastMoved = $broadcast->unpaused_at;
+                }
                 $queued = $broadcast->recipients()->where('status', 'queued');
                 $onHold = $unusableRoot !== null && $broadcast->channel === 'email';
 
@@ -271,6 +356,12 @@ class BroadcastSender
                 return true;
             });
 
+        // A paused broadcast whose last send was cut off has nothing left to
+        // unpause.
+        if ($cutOff > 0) {
+            Broadcast::query()->where('status', 'paused')->pluck('id')->each(fn ($id) => $this->completeIfFinished((int) $id));
+        }
+
         return [$resumed, $cutOff, $givenUp];
     }
 
@@ -308,13 +399,34 @@ class BroadcastSender
         return $settled;
     }
 
-    protected function completeIfFinished(int $broadcastId): void
+    /**
+     * Complete a broadcast once nobody is left to send to.
+     *
+     * A paused one completes too when the message that was in flight turned
+     * out to be the last. Not when people are held for an A/B winner, though:
+     * completed is the state the tick sends winners from, so completing it
+     * would undo the pause.
+     */
+    public function completeIfFinished(int $broadcastId): void
     {
         DB::transaction(function () use ($broadcastId): void {
             $locked = Broadcast::query()->lockForUpdate()->find($broadcastId);
-            if ($locked && $locked->status === 'sending' && ! $locked->recipients()->whereIn('status', ['queued', 'sending'])->exists()) {
-                $locked->update(['status' => 'completed', 'completed_at' => now()]);
+            if (! $locked || ! in_array($locked->status, ['sending', 'paused'], true)) {
+                return;
             }
+
+            $unfinished = $locked->isPaused() ? ['queued', 'sending', BroadcastRecipient::STATUS_HELD] : ['queued', 'sending'];
+            if ($locked->recipients()->whereIn('status', $unfinished)->exists()) {
+                return;
+            }
+
+            // paused_at only when it was paused, so a host that has pulled this
+            // code but not migrated yet can still finish its sends.
+            $locked->update([
+                'status' => 'completed',
+                'completed_at' => $locked->completed_at ?? now(),
+                ...($locked->isPaused() ? ['paused_at' => null] : []),
+            ]);
         });
     }
 

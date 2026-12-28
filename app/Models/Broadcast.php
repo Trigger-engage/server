@@ -2,6 +2,7 @@
 
 namespace TriggerEngage\Server\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -13,6 +14,9 @@ class Broadcast extends Model
     protected $casts = [
         'settings' => 'array',
         'started_at' => 'datetime',
+        'paused_at' => 'datetime',
+        'unpaused_at' => 'datetime',
+        'paused_seconds' => 'integer',
         'completed_at' => 'datetime',
         'ab_test_percent' => 'integer',
         'ab_winner_after_hours' => 'integer',
@@ -31,6 +35,47 @@ class Broadcast extends Model
     public function isEditable(): bool
     {
         return $this->status === 'draft';
+    }
+
+    public function isPaused(): bool
+    {
+        return $this->status === 'paused';
+    }
+
+    /**
+     * There is something to hold back: people it is still going out to, or an
+     * A/B winner that would go out on its own.
+     */
+    public function canBePaused(): bool
+    {
+        return $this->status === 'sending' || $this->awaitsAutomaticWinner();
+    }
+
+    /**
+     * The test group is through and the rest are held for a winner that
+     * engage:tick will send without anyone pressing anything.
+     */
+    public function awaitsAutomaticWinner(): bool
+    {
+        return $this->status === 'completed'
+            && $this->ab_winner_after_hours !== null
+            && $this->ab_winner === null
+            && $this->ab_winner_auto_skipped_at === null
+            && $this->recipients()->where('status', BroadcastRecipient::STATUS_HELD)->exists();
+    }
+
+    /**
+     * When the leading version goes to the held people on its own. Time spent
+     * paused does not count towards the wait, and while the broadcast is
+     * paused there is no such moment.
+     */
+    public function winnerDueAt(): ?CarbonInterface
+    {
+        if (! $this->ab_winner_after_hours || ! $this->started_at || $this->isPaused()) {
+            return null;
+        }
+
+        return $this->started_at->copy()->addHours($this->ab_winner_after_hours)->addSeconds((int) $this->paused_seconds);
     }
 
     /**

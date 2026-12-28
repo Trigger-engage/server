@@ -107,6 +107,11 @@ membership changes do not change an in-progress campaign. Suppressions and missi
 destinations are skipped, and every recipient retains a delivery status and message
 ledger entry. A broadcast draft can only be sent once.
 
+**Pause** stops a broadcast that is still sending, from its delivery report or the
+broadcast list. **Unpause** carries on with the people it hadn't reached, so nobody gets it
+twice. Messages already sent can't be called back, and one on its way to the provider when
+you press Pause still goes.
+
 ## Person properties
 
 Every person has Customer.io-style custom properties stored as typed JSON: strings,
@@ -195,7 +200,7 @@ claude mcp add --transport http trigger-engage https://engage.example.com/mcp \
 Contact details come back masked, and tokens and signed links are always redacted. Embedded hosts
 switch it on with `TRIGGER_ENGAGE_MCP_ENABLED=true`. With `TRIGGER_ENGAGE_MCP_WRITES=true` agents can
 also draft templates, segments, broadcasts and journeys; a person still sends or publishes them. With
-`TRIGGER_ENGAGE_MCP_LIVE=true` they can publish, pause and send too, each only after a preview and a
+`TRIGGER_ENGAGE_MCP_LIVE=true` they can publish, pause, unpause and send too, each only after a preview and a
 second call carrying the confirmation that preview returned. See the
 [MCP guide](docs/guides/mcp.md).
 

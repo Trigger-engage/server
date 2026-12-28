@@ -54,6 +54,7 @@ class BroadcastController extends Controller
                 'recipients as skipped_count' => fn ($query) => $query->where('status', 'skipped'),
                 'recipients as failed_count' => fn ($query) => $query->where('status', 'failed'),
                 'recipients as held_count' => fn ($query) => $query->where('status', 'held'),
+                'recipients as queued_count' => fn ($query) => $query->where('status', 'queued'),
             ])->latest()->get()->map(fn (Broadcast $broadcast) => [
                 ...$broadcast->toArray(),
                 // Drafts get a pre-send audience estimate so the send confirmation
@@ -191,6 +192,36 @@ class BroadcastController extends Controller
             ->with('success', "Broadcast queued for {$count} recipients.");
     }
 
+    /** Stop a broadcast partway, from the list or from its report. */
+    public function pause(Request $request, Broadcast $broadcast, BroadcastSender $sender): RedirectResponse
+    {
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($broadcast->workspace_id === $workspace->id, 404);
+
+        $waiting = $sender->pause($broadcast);
+
+        return back()->with('success', match ($waiting) {
+            0 => 'Paused. Nothing else goes out until you unpause it.',
+            1 => "Paused. 1 person hasn't got it yet, and they won't until you unpause it.",
+            default => 'Paused. '.number_format($waiting)." people haven't got it yet, and they won't until you unpause it.",
+        });
+    }
+
+    /** Carry on with the people a paused broadcast had not reached. */
+    public function unpause(Request $request, Broadcast $broadcast, BroadcastSender $sender): RedirectResponse
+    {
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($broadcast->workspace_id === $workspace->id, 404);
+
+        $count = $sender->unpause($broadcast);
+
+        return back()->with('success', match ($count) {
+            0 => 'Unpaused.',
+            1 => "Unpaused. It's going out to the 1 person who hasn't got it yet.",
+            default => "Unpaused. It's going out to the ".number_format($count)." people who haven't got it yet.",
+        });
+    }
+
     /**
      * Email one version of a draft to an address the person types, with
      * "[Test]" in the subject and the sample preview profile filled in. Email
@@ -259,7 +290,8 @@ class BroadcastController extends Controller
         return Inertia::render('Broadcasts/Show', [
             'workspace' => $workspace->only('id', 'public_id', 'name', 'timezone'),
             'broadcast' => [
-                ...$broadcast->only(['id', 'name', 'channel', 'status', 'started_at', 'completed_at']),
+                ...$broadcast->only(['id', 'name', 'channel', 'status', 'started_at', 'paused_at', 'completed_at']),
+                'can_pause' => $broadcast->canBePaused(),
                 'segment' => $broadcast->segment?->only('id', 'name'),
                 'template' => $broadcast->template?->only('id', 'name'),
                 'delivery_channel' => $broadcast->channelConfiguration?->only('id', 'name', 'driver'),
@@ -269,6 +301,8 @@ class BroadcastController extends Controller
                 'skipped' => (int) ($counts['skipped'] ?? 0),
                 'failed' => (int) ($counts['failed'] ?? 0),
                 'pending' => (int) (($counts['queued'] ?? 0) + ($counts['sending'] ?? 0)),
+                // Pending without the one on its way out: who a pause keeps waiting.
+                'queued' => (int) ($counts['queued'] ?? 0),
                 'held' => (int) ($counts['held'] ?? 0),
                 'total' => (int) $counts->sum(),
             ],
