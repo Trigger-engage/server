@@ -39,3 +39,27 @@ export function sendConfirmText(broadcast, verb = 'Send') {
 
     return `${verb} “${broadcast.name}” to ${audience.sendable} of ${audience.total} people in ${segmentName}?${skippedSentence} ${finality}`;
 }
+
+const people = (n) => `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`;
+
+// What a pause is keeping back. `queued` is people it was still going out to;
+// `held` is people an A/B test keeps for the winner.
+export function pausedText({ queued, held = 0 }) {
+    if (queued > 0) {
+        return `${people(queued)} ${queued === 1 ? "hasn't" : "haven't"} got it yet, and they won't until you unpause it.`;
+    }
+    if (held > 0) {
+        return `The other ${people(held)} won't get the winning version until you unpause this broadcast.`;
+    }
+    return 'Nothing else goes out until you unpause it.';
+}
+
+export function unpauseConfirmText({ name, queued, held = 0 }) {
+    if (queued > 0) {
+        return `Unpause “${name}”? It will go to the ${people(queued)} who ${queued === 1 ? "hasn't" : "haven't"} got it yet. Anyone who already got it won't get it again.`;
+    }
+    if (held > 0) {
+        return `Unpause “${name}”? The other ${people(held)} will get the winning version once it is picked.`;
+    }
+    return `Unpause “${name}”?`;
+}

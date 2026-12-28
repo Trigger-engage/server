@@ -1,6 +1,7 @@
 import { Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import Layout, { EmptyState, PageHeader, StatusBadge, buttonClass, inputClass, panelClass, secondaryButtonClass } from '../../components/Layout';
+import { pausedText, unpauseConfirmText } from '../../lib/broadcastCopy';
 import { engagePath } from '../../lib/engagePath';
 
 // Machine reasons written by SendBroadcastRecipient, translated for the
@@ -26,6 +27,8 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
     const { errors, emailHold } = usePage().props;
     // Email is held while its links would not open for the reader; the note at the top of the page says why.
     const onHold = Boolean(emailHold) && broadcast.channel === 'email';
+    const paused = broadcast.status === 'paused';
+    const [changing, setChanging] = useState(false);
     const segments = [
         { key: 'sent', value: counts.sent, bar: 'bg-emerald-400/80' },
         { key: 'skipped', value: counts.skipped, bar: 'bg-amber-400/70' },
@@ -38,6 +41,18 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
         const plural = counts.failed === 1 ? 'recipient' : 'recipients';
         if (!window.confirm(`Retry ${counts.failed} failed ${plural}? Skipped people are expected outcomes and won't be retried.`)) return;
         router.post(engagePath(`broadcasts/${broadcast.id}/retry-failed`), {}, { preserveScroll: true });
+    };
+
+    // Pausing asks nothing first: whoever presses it wants it stopped now, and
+    // it can be undone. Unpausing sends to people, so it asks.
+    const change = (action) => router.post(engagePath(`broadcasts/${broadcast.id}/${action}`), {}, {
+        preserveScroll: true,
+        onStart: () => setChanging(true),
+        onFinish: () => setChanging(false),
+    });
+    const pause = () => change('pause');
+    const unpause = () => {
+        if (window.confirm(unpauseConfirmText({ name: broadcast.name, queued: counts.queued, held: counts.held }))) change('unpause');
     };
 
     const filterChip = (value, label, count) => {
@@ -56,7 +71,8 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
         <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-400">
             <StatusBadge status={broadcast.status} />
             {broadcast.started_at && <span>Started {new Date(broadcast.started_at).toLocaleString()}</span>}
-            {broadcast.completed_at && <span>Finished {new Date(broadcast.completed_at).toLocaleString()}</span>}
+            {paused && broadcast.paused_at && <span>Paused {new Date(broadcast.paused_at).toLocaleString()}</span>}
+            {broadcast.completed_at && !paused && <span>Finished {new Date(broadcast.completed_at).toLocaleString()}</span>}
             <Link href={engagePath(`broadcasts/${broadcast.id}/edit`)} className="font-medium text-emerald-300 hover:text-emerald-200">View message content →</Link>
             <Link href={engagePath(`messages?broadcast=${broadcast.id}`)} className="font-medium text-emerald-300 hover:text-emerald-200">Delivery per message →</Link>
         </div>
@@ -66,7 +82,16 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                 <h2 className="font-semibold">Outcome</h2>
                 {counts.failed > 0 && broadcast.status === 'completed'
                     && <button onClick={retry} className={secondaryButtonClass}>Retry {counts.failed} failed</button>}
+                {broadcast.status === 'sending'
+                    && <button type="button" onClick={pause} disabled={changing} className={secondaryButtonClass}>Pause</button>}
             </div>
+            {paused && <div className="mt-4 flex flex-col gap-3 rounded-lg border border-amber-400/30 bg-amber-400/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <p className="text-sm font-medium text-amber-100">This broadcast is paused</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-300">{pausedText({ queued: counts.queued, held: counts.held })}</p>
+                </div>
+                <button type="button" onClick={unpause} disabled={changing} className={`${buttonClass} shrink-0`}>Unpause</button>
+            </div>}
             {errors?.broadcast && <p role="alert" className="mt-3 text-xs text-rose-300">{errors.broadcast}</p>}
             {counts.total === 0
                 ? <div className="mt-4"><EmptyState title="No recipients" description="This broadcast has no recipient records." /></div>
@@ -80,7 +105,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                         <Stat label="Skipped" value={counts.skipped} tone="text-amber-200" hint="Expected — no address or unsubscribed" />
                         <Stat label="Failed" value={counts.failed} tone="text-rose-300" hint={counts.failed > 0 ? 'Something broke — see reasons below' : undefined} />
                         {counts.pending > 0
-                            ? <Stat label={onHold ? 'On hold' : 'Still sending'} value={counts.pending} tone={onHold ? 'text-amber-200' : 'text-slate-300'} hint={onHold ? 'Waiting for links that work' : undefined} />
+                            ? <Stat label={paused ? 'Not sent yet' : onHold ? 'On hold' : 'Still sending'} value={counts.pending} tone={paused || onHold ? 'text-amber-200' : 'text-slate-300'} hint={paused ? 'Paused' : onHold ? 'Waiting for links that work' : undefined} />
                             : counts.held > 0
                                 ? <Stat label="Waiting for the winner" value={counts.held} tone="text-sky-200" hint={`Of ${counts.total} in the audience`} />
                                 : <Stat label="Total" value={counts.total} tone="text-slate-200" />}
@@ -92,7 +117,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                 </>}
         </section>
 
-        {abTest && <AbResults abTest={abTest} broadcast={broadcast} error={errors?.variant} />}
+        {abTest && <AbResults abTest={abTest} broadcast={broadcast} error={errors?.variant} onPause={pause} pausing={changing} />}
 
         {reasons.length > 0 && <section className={`${panelClass} mt-6`}>
             <h2 className="font-semibold">Why people were skipped or failed</h2>
@@ -195,7 +220,7 @@ function verdictText(abTest) {
     return `The versions are level on ${metric.name} so far.`;
 }
 
-function AbResults({ abTest, broadcast, error }) {
+function AbResults({ abTest, broadcast, error, onPause, pausing }) {
     const metric = METRIC[abTest.metric];
     const group = abTest.test_group;
     const withGoal = Boolean(abTest.goal);
@@ -211,7 +236,7 @@ function AbResults({ abTest, broadcast, error }) {
             Rates are out of messages sent.
             {abTest.metric === 'opened' && broadcast.channel === 'email' && ' Open rates run high because Apple Mail opens emails on its own.'}
         </p>
-        {group && <WinnerSend abTest={abTest} group={group} broadcast={broadcast} error={error} />}
+        {group && <WinnerSend abTest={abTest} group={group} broadcast={broadcast} error={error} onPause={onPause} pausing={pausing} />}
         <div className="mt-4 grid gap-3 md:grid-cols-2">
             {abTest.variants.map((variant) => {
                 const rate = variant[metric.rate];
@@ -243,9 +268,10 @@ function AbResults({ abTest, broadcast, error }) {
 // The rest of the audience, held back while the test group decides. Until a
 // version goes to them this offers the send (the leader by default); after,
 // it says which version went and how that send is going.
-function WinnerSend({ abTest, group, broadcast, error }) {
+function WinnerSend({ abTest, group, broadcast, error, onPause, pausing }) {
     const [choice, setChoice] = useState(abTest.leading ?? abTest.variants[0]?.key ?? 'A');
     const [sending, setSending] = useState(false);
+    const paused = broadcast.status === 'paused';
     const people = (n) => `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`;
     const when = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
@@ -254,7 +280,7 @@ function WinnerSend({ abTest, group, broadcast, error }) {
             <p className="font-medium text-emerald-100">Version {group.winner} went to the other {people(group.winner_recipients)}.</p>
             <p className="mt-1 text-xs text-slate-400">
                 Sent {when(group.winner_sent_at)}.{' '}
-                {group.winner_pending > 0 ? `${group.winner_sent} sent so far, ${group.winner_pending} still sending.` : `${group.winner_sent} sent. The outcome above includes them.`}
+                {group.winner_pending > 0 ? `${group.winner_sent} sent so far, ${group.winner_pending} ${paused ? 'not sent yet' : 'still sending'}.` : `${group.winner_sent} sent. The outcome above includes them.`}
             </p>
         </div>;
     }
@@ -274,7 +300,9 @@ function WinnerSend({ abTest, group, broadcast, error }) {
     };
 
     let timing = 'Look at the results, then choose the version they get.';
-    if (group.auto_skipped_at) {
+    if (paused) {
+        timing = "This broadcast is paused, so they won't get anything for now. Unpause it before you send the winner.";
+    } else if (group.auto_skipped_at) {
         timing = `No version was ahead when the ${group.auto_after_hours}-hour wait ended, so nothing went out on its own. Pick the version they get.`;
     } else if (group.auto_due_at) {
         timing = `If a version is ahead at ${when(group.auto_due_at)}, it goes to them then. You can send one sooner.`;
@@ -283,13 +311,15 @@ function WinnerSend({ abTest, group, broadcast, error }) {
     return <div className="mt-4 rounded-lg border border-sky-400/30 bg-sky-400/5 p-4">
         <p className="text-sm font-medium text-sky-100">{people(group.held)} {group.held === 1 ? 'is' : 'are'} waiting for the winner</p>
         <p className="mt-1 text-xs leading-5 text-slate-400">They weren't in the test group. {timing}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-3">
+        {!paused && <div className="mt-3 flex flex-wrap items-center gap-3">
             <label className="sr-only" htmlFor="winner-version">Version to send</label>
             <select id="winner-version" className={`${inputClass.replace('w-full', 'w-auto')} mt-0`} value={choice} onChange={(e) => setChoice(e.target.value)}>
                 {abTest.variants.map((variant) => <option key={variant.key} value={variant.key}>Version {variant.key}{abTest.leading === variant.key ? ' (leading)' : ''}</option>)}
             </select>
             <button type="button" className={buttonClass} disabled={sending} onClick={send}>Send version {choice} to the remaining {group.held.toLocaleString()}</button>
-        </div>
+            {broadcast.status === 'completed' && broadcast.can_pause
+                && <button type="button" className={secondaryButtonClass} disabled={pausing} onClick={onPause}>Pause</button>}
+        </div>}
         {error && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
     </div>;
 }

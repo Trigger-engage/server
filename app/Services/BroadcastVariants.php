@@ -375,7 +375,6 @@ class BroadcastVariants
             ->selectRaw("sum(case when status = 'sent' then 1 else 0 end) as sent")
             ->selectRaw("sum(case when status in ('queued', 'sending') then 1 else 0 end) as pending")
             ->first();
-        $hours = $broadcast->ab_winner_after_hours;
 
         return [
             'percent' => $broadcast->ab_test_percent,
@@ -385,8 +384,8 @@ class BroadcastVariants
             'winner_recipients' => (int) ($winner->recipients ?? 0),
             'winner_sent' => (int) ($winner->sent ?? 0),
             'winner_pending' => (int) ($winner->pending ?? 0),
-            'auto_after_hours' => $hours,
-            'auto_due_at' => $hours && $broadcast->started_at ? $broadcast->started_at->copy()->addHours($hours)->toIso8601String() : null,
+            'auto_after_hours' => $broadcast->ab_winner_after_hours,
+            'auto_due_at' => $broadcast->winnerDueAt()?->toIso8601String(),
             'auto_skipped_at' => $broadcast->ab_winner_auto_skipped_at?->toIso8601String(),
         ];
     }

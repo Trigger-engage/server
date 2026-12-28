@@ -6,7 +6,6 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
-use Illuminate\Support\Facades\DB;
 use Throwable;
 use TriggerEngage\Server\Engine\Channels\EmailChannel;
 use TriggerEngage\Server\Engine\Channels\PushChannel;
@@ -14,6 +13,7 @@ use TriggerEngage\Server\Engine\Channels\SmsChannel;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\Message;
+use TriggerEngage\Server\Services\BroadcastSender;
 use TriggerEngage\Server\Services\EmailLinks;
 use TriggerEngage\Server\Services\Subscriptions;
 
@@ -31,6 +31,17 @@ class SendBroadcastRecipient implements ShouldQueue
     {
         $recipient = BroadcastRecipient::query()->with(['person', 'broadcast.template', 'broadcast.channelConfiguration', 'broadcast.segment', 'broadcast.variants'])->find($this->recipientId);
         if (! $recipient) {
+            return;
+        }
+
+        // Paused: leave the recipient queued, and unpausing sends it. A retry
+        // of this job still holds its claim from the first attempt, so it
+        // hands that back.
+        if ($recipient->broadcast->isPaused()) {
+            if ($this->attempts() > 1) {
+                BroadcastRecipient::query()->whereKey($recipient->id)->where('status', 'sending')->update(['status' => 'queued']);
+            }
+
             return;
         }
 
@@ -134,12 +145,7 @@ class SendBroadcastRecipient implements ShouldQueue
 
     protected function completeIfFinished(Broadcast $broadcast): void
     {
-        DB::transaction(function () use ($broadcast): void {
-            $locked = Broadcast::query()->lockForUpdate()->find($broadcast->id);
-            if ($locked && ! $locked->recipients()->whereIn('status', ['queued', 'sending'])->exists()) {
-                $locked->update(['status' => 'completed', 'completed_at' => now()]);
-            }
-        });
+        app(BroadcastSender::class)->completeIfFinished($broadcast->id);
     }
 
     public function failed(Throwable $exception): void

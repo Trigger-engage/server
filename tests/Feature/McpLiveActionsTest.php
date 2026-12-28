@@ -80,7 +80,7 @@ class McpLiveActionsTest extends TestCase
 
         config(['trigger-engage-server.mcp.live' => true]);
         $tools = collect($this->mcp($this->key, 'tools/list')->json('result.tools'))->keyBy('name');
-        $this->assertCount(40, $tools);
+        $this->assertCount(42, $tools);
         $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => false, 'openWorldHint' => false],
             collect($tools['send_broadcast']['annotations'])->except('title')->all());
         $this->assertTrue($this->tool($this->key, 'get_workspace')['mcp']['can_act']);
@@ -290,5 +290,49 @@ class McpLiveActionsTest extends TestCase
         $this->assertSame(1, $retried['recipients_queued']);
         Mail::assertSent(TemplatedMail::class, fn (TemplatedMail $mail) => $mail->hasTo('ada@example.com'));
         Mail::assertNotSent(TemplatedMail::class, fn (TemplatedMail $mail) => $mail->hasTo('tobi@example.com'));
+    }
+
+    public function test_a_broadcast_is_paused_and_unpaused_on_the_second_call(): void
+    {
+        $people = array_map(fn (int $n) => $this->identify("user-{$n}", ['email' => "user-{$n}@example.com"]), [1, 2, 3]);
+        $broadcast = $this->workspace->broadcasts()->create([
+            'name' => 'October note', 'channel' => 'email', 'status' => 'sending', 'started_at' => now(),
+            'segment_id' => $this->workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),
+            'template_id' => $this->template->id, 'channel_id' => $this->channel->id,
+            'subject' => 'Hi', 'body' => '<p>Hi</p>',
+        ]);
+        foreach ($people as $i => $person) {
+            $broadcast->recipients()->create(['person_id' => $person->id, 'status' => $i === 0 ? 'sent' : 'queued', 'sent_at' => $i === 0 ? now() : null]);
+        }
+        $call = fn (string $tool, array $arguments = []) => $this->tool($this->key, $tool, ['broadcast_id' => $broadcast->id, ...$arguments]);
+        $this->assertStringContainsString('not paused', $this->toolError($this->key, 'unpause_broadcast', ['broadcast_id' => $broadcast->id]));
+
+        $preview = $call('pause_broadcast');
+        $this->assertFalse($preview['done']);
+        $this->assertSame([1, 2], [$preview['preview']['already_sent'], $preview['preview']['people_who_will_wait']]);
+        $this->assertSame('sending', $broadcast->refresh()->status, 'A preview pauses nothing.');
+
+        // Another message goes out before the person says yes. The confirmation still works.
+        $broadcast->recipients()->where('person_id', $people[1]->id)->update(['status' => 'sent', 'sent_at' => now()]);
+        $paused = $call('pause_broadcast', ['confirmation' => $preview['confirmation']]);
+        $this->assertTrue($paused['done']);
+        $this->assertSame(1, $paused['people_waiting']);
+        $this->assertSame('paused', $broadcast->refresh()->status);
+        $this->assertDatabaseHas('engage_audit_events', ['action' => 'pause_broadcast', 'subject_id' => $broadcast->id, 'actor' => 'api-key:default']);
+        $this->assertNotNull($call('get_broadcast')['broadcast']['paused_at']);
+        $this->assertStringContainsString('already paused', $this->toolError($this->key, 'pause_broadcast', ['broadcast_id' => $broadcast->id]));
+
+        $why = $this->tool($this->key, 'diagnose_delivery', ['external_id' => 'user-3', 'broadcast_id' => $broadcast->id]);
+        $this->assertStringContainsString('the broadcast was paused at', json_encode($why['checks'] ?? $why));
+        Mail::assertNothingSent();
+
+        $preview = $call('unpause_broadcast');
+        $this->assertSame([2, 1], [$preview['preview']['already_sent'], $preview['preview']['goes_to_now']]);
+        Mail::assertNothingSent();
+        $unpaused = $call('unpause_broadcast', ['confirmation' => $preview['confirmation']]);
+        $this->assertSame(1, $unpaused['recipients_queued']);
+        Mail::assertSent(TemplatedMail::class, 1);
+        Mail::assertSent(TemplatedMail::class, fn (TemplatedMail $mail) => $mail->hasTo('user-3@example.com'));
+        $this->assertSame('completed', $broadcast->refresh()->status);
     }
 }
