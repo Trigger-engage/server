@@ -873,6 +873,8 @@ Added 2026-12-28. Once a broadcast started there was no way to stop it.
   minute more people get the message. Everyone not reached yet stays `queued`.
 - **Unpause** confirms, then carries on with the people still queued. Nobody gets it twice. The
   message and the audience are the ones from when it was first sent.
+- **Paused in the database before this?** A broadcast whose status was set to `paused` by hand has no
+  `paused_at`. Unpause works on it, and adds no paused time to an A/B winner's wait.
 - **What pausing can't do.** Messages already sent stay sent, and one on its way to the provider
   when you press Pause still goes.
 - **A/B tests.** An automatic winner can be paused while it waits. The paused time is added to the
@@ -886,4 +888,4 @@ Added 2026-12-28. Once a broadcast started there was no way to stop it.
   the broadcast is paused.
 - **Migration.** `paused_at`, `unpaused_at` and `paused_seconds` on `broadcasts`. Pausing needs it;
   sends already going out finish without it.
-- Tests: `BroadcastPauseTest` (17) and one in `McpLiveActionsTest`.
+- Tests: `BroadcastPauseTest` (18) and one in `McpLiveActionsTest`.

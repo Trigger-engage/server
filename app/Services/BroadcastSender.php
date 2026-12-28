@@ -148,12 +148,14 @@ class BroadcastSender
                 throw ValidationException::withMessages(['broadcast' => "This broadcast isn't paused."]);
             }
 
+            // No paused_at when the status was set in the database rather than
+            // by pause(): how long it was paused isn't known, so none is added.
             $now = now();
             $locked->update([
                 'status' => 'sending',
                 'paused_at' => null,
                 'unpaused_at' => $now,
-                'paused_seconds' => $locked->paused_seconds + max(0, $now->getTimestamp() - $locked->paused_at->getTimestamp()),
+                'paused_seconds' => $locked->paused_seconds + ($locked->paused_at ? max(0, $now->getTimestamp() - $locked->paused_at->getTimestamp()) : 0),
             ]);
 
             return $locked->recipients()->where('status', 'queued')->pluck('id')->all();
