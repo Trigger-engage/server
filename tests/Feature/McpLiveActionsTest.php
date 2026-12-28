@@ -326,6 +326,11 @@ class McpLiveActionsTest extends TestCase
         $this->assertStringContainsString('the broadcast was paused at', json_encode($why['checks'] ?? $why));
         Mail::assertNothingSent();
 
+        // Paused in the database, so with no time recorded.
+        Broadcast::query()->toBase()->where('id', $broadcast->id)->update(['paused_at' => null]);
+        $why = $this->tool($this->key, 'diagnose_delivery', ['external_id' => 'user-3', 'broadcast_id' => $broadcast->id]);
+        $this->assertStringContainsString('the broadcast is paused. It goes to them', json_encode($why['checks'] ?? $why));
+
         $preview = $call('unpause_broadcast');
         $this->assertSame([2, 1], [$preview['preview']['already_sent'], $preview['preview']['goes_to_now']]);
         Mail::assertNothingSent();

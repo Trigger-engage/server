@@ -107,6 +107,33 @@ class BroadcastPauseTest extends TestCase
         $this->assertSame('completed', $broadcast->refresh()->status);
     }
 
+    /**
+     * Before there was a Pause button, the way to stop a broadcast was to set
+     * its status in the database, which records no time.
+     */
+    public function test_a_broadcast_paused_in_the_database_can_be_unpaused(): void
+    {
+        config(['trigger-engage-server.broadcasts.per_tick' => 10]);
+        $broadcast = $this->send(35);
+        $this->tick();
+        Broadcast::query()->toBase()->where('id', $broadcast->id)->update(['status' => 'paused']);
+        $this->travel(4)->days();
+        $this->tick(2);
+        $this->assertSame(['queued' => 25, 'sent' => 10], $this->statuses($broadcast));
+
+        $this->withHeaders($this->headers)->get("/app/broadcasts/{$broadcast->id}")->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('broadcast.status', 'paused')->where('broadcast.paused_at', null));
+
+        $this->unpause($broadcast)->assertSessionHasNoErrors()
+            ->assertSessionHas('success', "Unpaused. It's going out to the 25 people who haven't got it yet.");
+        $this->assertSame(0, $broadcast->refresh()->paused_seconds);
+        $this->tick(3);
+
+        $this->assertSame('completed', $broadcast->refresh()->status);
+        $this->assertSame(['sent' => 35], $this->statuses($broadcast));
+        $this->assertSame(35, Message::query()->distinct()->count('person_id'));
+    }
+
     public function test_a_send_that_stalls_after_it_was_unpaused_is_still_given_up_on(): void
     {
         $broadcast = $this->send(25);
