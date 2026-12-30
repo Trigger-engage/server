@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Mail;
 use Tests\Concerns\BuildsWorkspaces;
 use Tests\Concerns\CallsMcp;
 use Tests\TestCase;
+use TriggerEngage\Server\Mail\TemplatedMail;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Segment;
@@ -48,6 +49,7 @@ class McpBroadcastAbTestTest extends TestCase
     protected function draft(?array $abTest = null): array
     {
         return $this->tool($this->key, 'create_broadcast_draft', [
+            'no_goal' => true,
             'name' => 'December note',
             'segment_id' => $this->workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),
             'template_id' => $this->template->id,
@@ -156,14 +158,14 @@ class McpBroadcastAbTestTest extends TestCase
     protected function open(Broadcast $broadcast, string $key): void
     {
         $broadcast->recipients()->with('message')->where('variant', $key)->get()
-            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now()]));
+            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now(), 'human_opened_at' => now()]));
     }
 
     public function test_the_winner_goes_to_the_held_people_on_the_second_call(): void
     {
         $broadcast = $this->sentTest();
         $this->open($broadcast, 'B');
-        Mail::assertSent(\TriggerEngage\Server\Mail\TemplatedMail::class, 2);
+        Mail::assertSent(TemplatedMail::class, 2);
 
         $preview = $this->tool($this->key, 'send_broadcast_winner', ['broadcast_id' => $broadcast->id]);
         $this->assertFalse($preview['done']);

@@ -15,6 +15,7 @@ use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Services\BroadcastSender;
 use TriggerEngage\Server\Services\EmailLinks;
+use TriggerEngage\Server\Services\PersonTraits;
 use TriggerEngage\Server\Services\Subscriptions;
 
 class SendBroadcastRecipient implements ShouldQueue
@@ -42,6 +43,12 @@ class SendBroadcastRecipient implements ShouldQueue
                 BroadcastRecipient::query()->whereKey($recipient->id)->where('status', 'sending')->update(['status' => 'queued']);
             }
 
+            return;
+        }
+
+        // Waiting for the hour this person usually opens at: engage:tick
+        // sends it then.
+        if ($recipient->send_after?->isFuture()) {
             return;
         }
 
@@ -111,6 +118,11 @@ class SendBroadcastRecipient implements ShouldQueue
         $recipient->update($result && $message->status === 'sent'
             ? ['status' => 'sent', 'sent_at' => now(), 'error' => null]
             : ['status' => 'failed', 'error' => $message->error ?? 'Delivery failed.']);
+        // On its own, after the send is recorded: failing to note someone's
+        // groups must never look like a failed send, or be retried as one.
+        if ($recipient->status === 'sent' && array_key_exists('traits', $recipient->getAttributes())) {
+            rescue(fn () => $recipient->update(['traits' => app(PersonTraits::class)->of($person, $broadcast->channel, $address)]));
+        }
         $this->completeIfFinished($broadcast);
     }
 

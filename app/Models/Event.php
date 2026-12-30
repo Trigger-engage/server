@@ -13,6 +13,7 @@ class Event extends Model
     protected $casts = [
         'payload_schema' => 'array',
         'first_seen_at' => 'datetime',
+        'carries_money' => 'boolean',
     ];
 
     public function workspace(): BelongsTo

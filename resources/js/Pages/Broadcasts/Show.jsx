@@ -1,7 +1,8 @@
-import { Link, router, usePage } from '@inertiajs/react';
+import { Deferred, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import Layout, { EmptyState, PageHeader, StatusBadge, buttonClass, inputClass, panelClass, secondaryButtonClass } from '../../components/Layout';
-import { pausedText, unpauseConfirmText } from '../../lib/broadcastCopy';
+import BroadcastReport, { Debrief, ReportLoading } from '../../components/BroadcastReport';
+import { brakeText, pausedText, unpauseConfirmText } from '../../lib/broadcastCopy';
 import { engagePath } from '../../lib/engagePath';
 
 // Machine reasons written by SendBroadcastRecipient, translated for the
@@ -15,6 +16,7 @@ const KNOWN_REASONS = {
     },
     'Person is suppressed for this channel.': 'Unsubscribed or suppressed',
     'Person unsubscribed from this topic.': 'Opted out of this topic',
+    'Left out to give them a rest from messages.': 'Left out to give them a rest. They get a lot from us or ignored the last few',
 };
 
 function reasonLabel(error, channel) {
@@ -23,11 +25,12 @@ function reasonLabel(error, channel) {
     return typeof known === 'string' ? known : (known[channel] ?? Object.values(known)[0]);
 }
 
-export default function Show({ workspace, broadcast, counts, abTest = null, goal = null, reasons, recipients, filters }) {
+export default function Show({ workspace, broadcast, counts, abTest = null, goal = null, reasons, recipients, filters, insights }) {
     const { errors, emailHold } = usePage().props;
     // Email is held while its links would not open for the reader; the note at the top of the page says why.
     const onHold = Boolean(emailHold) && broadcast.channel === 'email';
     const paused = broadcast.status === 'paused';
+    const braked = paused && broadcast.brake_reason && !broadcast.brakes_off ? brakeText(broadcast.brake_reason) : null;
     const [changing, setChanging] = useState(false);
     const segments = [
         { key: 'sent', value: counts.sent, bar: 'bg-emerald-400/80' },
@@ -35,6 +38,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
         { key: 'failed', value: counts.failed, bar: 'bg-rose-400/80' },
         { key: 'pending', value: counts.pending, bar: 'bg-slate-500/60' },
         { key: 'held', value: counts.held ?? 0, bar: 'bg-sky-400/40' },
+        { key: 'holdout', value: counts.holdout ?? 0, bar: 'bg-violet-400/50' },
     ].filter((segment) => segment.value > 0);
 
     const retry = () => {
@@ -87,8 +91,9 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
             </div>
             {paused && <div className="mt-4 flex flex-col gap-3 rounded-lg border border-amber-400/30 bg-amber-400/5 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <p className="text-sm font-medium text-amber-100">This broadcast is paused</p>
-                    <p className="mt-1 text-xs leading-5 text-slate-300">{pausedText({ queued: counts.queued, held: counts.held })}</p>
+                    <p className="text-sm font-medium text-amber-100">{braked ? braked[0] : 'This broadcast is paused'}</p>
+                    {braked && <p className="mt-1 text-sm leading-6 text-slate-200">{braked[1]}</p>}
+                    <p className="mt-1 text-xs leading-5 text-slate-300">{pausedText({ queued: counts.queued, held: counts.held })}{braked && ' If you unpause it, we won’t stop it again.'}</p>
                 </div>
                 <button type="button" onClick={unpause} disabled={changing} className={`${buttonClass} shrink-0`}>Unpause</button>
             </div>}
@@ -97,7 +102,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                 ? <div className="mt-4"><EmptyState title="No recipients" description="This broadcast has no recipient records." /></div>
                 : <>
                     <div className="mt-5 flex h-3 w-full overflow-hidden rounded-full bg-white/5" role="img"
-                        aria-label={`${counts.sent} sent, ${counts.skipped} skipped, ${counts.failed} failed${counts.pending ? `, ${counts.pending} pending` : ''}${counts.held ? `, ${counts.held} waiting for the winner` : ''} of ${counts.total}`}>
+                        aria-label={`${counts.sent} sent, ${counts.skipped} skipped, ${counts.failed} failed${counts.pending ? `, ${counts.pending} pending` : ''}${counts.held ? `, ${counts.held} waiting for the winner` : ''}${counts.holdout ? `, ${counts.holdout} left out to compare` : ''} of ${counts.total}`}>
                         {segments.map((segment) => <div key={segment.key} className={segment.bar} style={{ width: `${(segment.value / counts.total) * 100}%` }} />)}
                     </div>
                     <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -110,12 +115,19 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                                 ? <Stat label="Waiting for the winner" value={counts.held} tone="text-sky-200" hint={`Of ${counts.total} in the audience`} />
                                 : <Stat label="Total" value={counts.total} tone="text-slate-200" />}
                     </div>
-                    {goal && !abTest && <p className="mt-5 border-t border-white/[0.07] pt-4 text-sm text-slate-300">
+                    {counts.holdout > 0 && <p className="mt-4 text-xs text-slate-400">We left out {counts.holdout.toLocaleString()} {counts.holdout === 1 ? 'person' : 'people'} on purpose, chosen at random, to compare with the people who got it.</p>}
+                    {goal && <p className="mt-5 border-t border-white/[0.07] pt-4 text-sm text-slate-300">
                         <span className="font-semibold text-emerald-300">{goal.converted}</span> of {goal.sent} {goal.sent === 1 ? 'person' : 'people'}{goal.conversion_rate !== null && ` (${goal.conversion_rate}%)`} did <span className="font-mono text-xs">{goal.event}</span> within {goal.window_days} {goal.window_days === 1 ? 'day' : 'days'}.
                         <span className="ml-1 text-xs text-slate-500">{goalClosing(goal)}</span>
                     </p>}
                 </>}
         </section>
+
+        <Debrief debrief={broadcast.debrief} writtenAt={broadcast.debriefed_at} />
+
+        {insights !== null && <Deferred data="insights" fallback={<ReportLoading />}>
+            <BroadcastReport broadcast={broadcast} insights={insights} goal={goal} />
+        </Deferred>}
 
         {abTest && <AbResults abTest={abTest} broadcast={broadcast} error={errors?.variant} onPause={pause} pausing={changing} />}
 
@@ -128,8 +140,8 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                         <div className="flex items-start gap-3">
                             <StatusBadge status={reason.status} />
                             <div>
-                                <p className="text-sm text-slate-200">{label ?? 'Something went wrong during delivery'}</p>
-                                {!label && reason.error && <p className="mt-1 max-w-xl break-words font-mono text-xs text-slate-400">{reason.error}</p>}
+                                <p className="max-w-xl break-words text-sm text-slate-200">{label ?? reason.plain ?? 'Something went wrong during delivery'}</p>
+                                {!label && reason.error && reason.error !== reason.plain && <details className="mt-1 max-w-xl text-xs text-slate-400"><summary className="cursor-pointer hover:text-slate-200">Full error</summary><p className="mt-1 break-words font-mono">{reason.error}</p></details>}
                             </div>
                         </div>
                         <span className="text-xs text-slate-400">{reason.total} {reason.total === 1 ? 'person' : 'people'}</span>
@@ -147,6 +159,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                     {filterChip('skipped', 'Skipped', counts.skipped)}
                     {filterChip('failed', 'Failed', counts.failed)}
                     {counts.held > 0 && filterChip('held', 'Waiting for the winner', counts.held)}
+                    {counts.holdout > 0 && filterChip('holdout', 'Left out to compare', counts.holdout)}
                 </div>
             </div>
             {recipients.data.length === 0
@@ -234,12 +247,14 @@ function AbResults({ abTest, broadcast, error, onPause, pausing }) {
                 ? 'An open is a tap on the push, reported by your app, so opens keep coming in as people get to their phones. '
                 : "Opens and clicks come from your provider's tracking, so they keep coming in for a few days. "}
             Rates are out of messages sent.
-            {abTest.metric === 'opened' && broadcast.channel === 'email' && ' Open rates run high because Apple Mail opens emails on its own.'}
+            {abTest.metric === 'opened' && broadcast.channel === 'email' && (broadcast.tells_real_opens ? ' Only opens by a person count here, not the ones mail apps make on their own.' : ' Open rates run high because Apple Mail opens emails on its own.')}
         </p>
         {group && <WinnerSend abTest={abTest} group={group} broadcast={broadcast} error={error} onPause={onPause} pausing={pausing} />}
         <div className="mt-4 grid gap-3 md:grid-cols-2">
             {abTest.variants.map((variant) => {
-                const rate = variant[metric.rate];
+                const byPeople = variant.real_opened !== null && variant.real_opened !== undefined;
+                const openRate = byPeople ? variant.real_open_rate : variant.open_rate;
+                const rate = abTest.metric === 'opened' ? openRate : variant[metric.rate];
                 return <div key={variant.key} className={`rounded-lg border p-4 ${abTest.leading === variant.key ? 'border-emerald-400/50 bg-emerald-400/5' : 'border-white/10 bg-slate-950/40'}`}>
                     <div className="flex items-center justify-between gap-3 text-sm">
                         <span className="font-medium">Version {variant.key}{abTest.leading === variant.key && <span className="ml-2 rounded bg-emerald-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">leading</span>}</span>
@@ -250,7 +265,7 @@ function AbResults({ abTest, broadcast, error, onPause, pausing }) {
                     <dl className="mt-3 grid grid-cols-3 gap-x-2 gap-y-3 text-xs">
                         <Mini label="Sent" value={variant.sent} />
                         <Mini label="Delivered" value={variant.delivered} />
-                        <Mini label="Opened" value={variant.opened} hint={variant.open_rate !== null ? `${variant.open_rate}%` : null} />
+                        <Mini label="Opened" value={byPeople ? variant.real_opened : variant.opened} hint={openRate !== null ? `${openRate}%` : null} />
                         {broadcast.channel !== 'push' && <Mini label="Clicked" value={variant.clicked} hint={variant.click_rate !== null ? `${variant.click_rate}%` : null} />}
                         <Mini label="Unsubscribed" value={variant.unsubscribed} hint={variant.unsubscribe_rate ? `${variant.unsubscribe_rate}%` : null} warn={variant.unsubscribed > 0} />
                         {withGoal && <Mini label="Converted" value={variant.converted} hint={variant.conversion_rate !== null ? `${variant.conversion_rate}%` : null} />}
@@ -303,14 +318,19 @@ function WinnerSend({ abTest, group, broadcast, error, onPause, pausing }) {
     if (paused) {
         timing = "This broadcast is paused, so they won't get anything for now. Unpause it before you send the winner.";
     } else if (group.auto_skipped_at) {
-        timing = `No version was ahead when the ${group.auto_after_hours}-hour wait ended, so nothing went out on its own. Pick the version they get.`;
+        timing = `No version had clearly won when the ${group.auto_after_hours}-hour wait ended, so nothing went out on its own. Pick the version they get.`;
+    } else if (group.steer_every_hours) {
+        timing = group.next_wave_at
+            ? `More of them get it at ${when(group.next_wave_at)}, and the version doing better goes to more people each time. You can send one version to everyone left now.`
+            : 'We send to more of them bit by bit, and the version doing better goes to more people each time.';
     } else if (group.auto_due_at) {
-        timing = `If a version is ahead at ${when(group.auto_due_at)}, it goes to them then. You can send one sooner.`;
+        timing = `If a version has clearly won by ${when(group.auto_due_at)}, it goes to them then. You can send one sooner.`;
     }
 
     return <div className="mt-4 rounded-lg border border-sky-400/30 bg-sky-400/5 p-4">
-        <p className="text-sm font-medium text-sky-100">{people(group.held)} {group.held === 1 ? 'is' : 'are'} waiting for the winner</p>
-        <p className="mt-1 text-xs leading-5 text-slate-400">They weren't in the test group. {timing}</p>
+        <p className="text-sm font-medium text-sky-100">{people(group.held)} {group.held === 1 ? 'is' : 'are'} {group.steer_every_hours ? 'still to get it' : 'waiting for the winner'}</p>
+        <p className="mt-1 text-xs leading-5 text-slate-400">{!group.steer_every_hours && "They weren't in the test group. "}{timing}</p>
+        <Waves waves={group.waves} when={when} />
         {!paused && <div className="mt-3 flex flex-wrap items-center gap-3">
             <label className="sr-only" htmlFor="winner-version">Version to send</label>
             <select id="winner-version" className={`${inputClass.replace('w-full', 'w-auto')} mt-0`} value={choice} onChange={(e) => setChoice(e.target.value)}>
@@ -322,6 +342,12 @@ function WinnerSend({ abTest, group, broadcast, error, onPause, pausing }) {
         </div>}
         {error && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
     </div>;
+}
+
+// What each wave of a self-steering send did, newest last.
+function Waves({ waves, when }) {
+    if (!waves?.length) return null;
+    return <ol className="mt-3 space-y-1 text-xs text-slate-300">{waves.map((wave, index) => <li key={index}><span className="text-slate-400">{when(wave.at)}:</span> {Object.entries(wave.people ?? {}).map(([key, total]) => `${total.toLocaleString()} got version ${key}`).join(', ')}</li>)}</ol>;
 }
 
 function Mini({ label, value, hint, warn = false }) {

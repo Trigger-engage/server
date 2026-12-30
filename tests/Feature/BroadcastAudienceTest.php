@@ -38,6 +38,7 @@ class BroadcastAudienceTest extends TestCase
         Person::create(['workspace_id' => $workspace->id, 'external_id' => 'outside', 'email' => 'outside@example.com']);
 
         $broadcast = $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Draft', 'channel' => 'email', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => '<p>x</p>',
         ]);

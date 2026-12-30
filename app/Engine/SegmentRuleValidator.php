@@ -3,8 +3,10 @@
 namespace TriggerEngage\Server\Engine;
 
 use Illuminate\Validation\ValidationException;
+use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Event;
 use TriggerEngage\Server\Models\Segment;
+use TriggerEngage\Server\Services\BroadcastAudiences;
 
 /**
  * Validates and normalizes a segment rule group (including nested groups) into
@@ -78,6 +80,7 @@ class SegmentRuleValidator
             ],
             'event' => $this->normalizeEventCondition($condition, $workspaceId),
             'segment' => $this->normalizeSegmentCondition($condition, $workspaceId, $selfSegmentId),
+            'broadcast' => $this->normalizeBroadcastCondition($condition, $workspaceId),
             default => $this->normalizeAttributeCondition($condition),
         };
     }
@@ -174,6 +177,32 @@ class SegmentRuleValidator
             'kind' => 'segment',
             'segment_id' => $segmentId,
             'in' => ($condition['in'] ?? true) !== false,
+        ];
+    }
+
+    protected function normalizeBroadcastCondition(array $condition, int $workspaceId): array
+    {
+        $broadcast = Broadcast::query()->where('workspace_id', $workspaceId)->find((int) ($condition['broadcast_id'] ?? 0));
+        if (! $broadcast || $broadcast->isEditable()) {
+            $this->fail('Broadcast conditions must reference a broadcast from this workspace that has been sent.');
+        }
+
+        $result = $condition['result'] ?? 'received';
+        if (! is_string($result) || ! array_key_exists($result, BroadcastAudiences::RESULTS)) {
+            $this->fail('Unknown broadcast result. Use one of: '.implode(', ', array_keys(BroadcastAudiences::RESULTS)).'.');
+        }
+
+        if (in_array($result, BroadcastAudiences::NEEDS_GOAL, true) && ! $broadcast->hasGoal()) {
+            $this->fail(sprintf('"%s" had no goal, so nobody can be picked by it.', $broadcast->name));
+        }
+
+        $link = $condition['link'] ?? null;
+
+        return [
+            'kind' => 'broadcast',
+            'broadcast_id' => $broadcast->id,
+            'result' => $result,
+            'link' => is_string($link) && preg_match('/^[0-9a-f]{40}$/', $link) ? $link : null,
         ];
     }
 

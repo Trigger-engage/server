@@ -3,6 +3,7 @@
 namespace TriggerEngage\Server\Services;
 
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
 use TriggerEngage\Server\Models\Channel;
@@ -44,10 +45,42 @@ class ZeptoMailEvents
             }
 
             $counts['matched']++;
-            $this->record($message, $kind);
+            $this->record($message, $kind, $this->happenedAt($entry, $event, $message));
         }
 
         return $counts;
+    }
+
+    /**
+     * Take back what stored receipts did to messages, so a replay can put each
+     * one on the right email: the request id that ties later receipts to a
+     * message, and a delivery or bounce. Opens stay, because most of them came
+     * from the pixel in the email and not from a receipt.
+     *
+     * @param  array<int, string>  $requestIds
+     */
+    public function forget(array $requestIds): int
+    {
+        $tied = fn () => Message::query()->where('channel', 'email')->whereIn('provider_message_id', $requestIds);
+
+        $tied()->whereIn('status', ['delivered', 'bounced'])->update(['status' => 'sent', 'delivered_at' => null, 'bounced_at' => null]);
+
+        return $tied()->update(['provider_message_id' => null]);
+    }
+
+    /**
+     * The request ids in one stored webhook.
+     *
+     * @return array<int, string>
+     */
+    public function requestIds(WebhookEvent $event): array
+    {
+        return collect($this->list($event->payload['event_message'] ?? []))
+            ->map(fn ($entry) => is_array($entry) ? (string) ($entry['request_id'] ?? '') : '')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
     }
 
     /** delivered, opened, clicked, bounced, soft_bounce, complaint or null. */
@@ -104,16 +137,16 @@ class ZeptoMailEvents
         return $found ? $this->remember($found, $requestId) : null;
     }
 
-    protected function record(Message $message, string $kind): void
+    protected function record(Message $message, string $kind, CarbonInterface $at): void
     {
         $updates = match ($kind) {
             'delivered' => in_array($message->status, ['queued', 'sending', 'sent'], true)
-                ? ['status' => 'delivered', 'delivered_at' => $message->delivered_at ?? now()]
+                ? ['status' => 'delivered', 'delivered_at' => $message->delivered_at ?? $at]
                 : [],
-            'opened' => ['opened_at' => $message->opened_at ?? now()],
-            'clicked' => ['clicked_at' => $message->clicked_at ?? now(), 'opened_at' => $message->opened_at ?? now()],
-            'bounced' => ['status' => 'bounced', 'bounced_at' => $message->bounced_at ?? now()],
-            'complaint' => ['unsubscribed_at' => $message->unsubscribed_at ?? now()],
+            'opened' => ['opened_at' => $message->opened_at ?? $at],
+            'clicked' => ['clicked_at' => $message->clicked_at ?? $at, 'opened_at' => $message->opened_at ?? $at],
+            'bounced' => ['status' => 'bounced', 'bounced_at' => $message->bounced_at ?? $at],
+            'complaint' => ['complained_at' => $message->complained_at ?? $at, 'unsubscribed_at' => $message->unsubscribed_at ?? $at],
             // A soft bounce is temporary: ZeptoMail retries, and a later
             // delivered or hard bounce event settles it.
             default => [],
@@ -123,7 +156,10 @@ class ZeptoMailEvents
             $message->update($updates);
         }
 
-        if (in_array($kind, ['bounced', 'complaint'], true) && $message->person) {
+        // A replayed receipt can be weeks old, and the person may have a new
+        // address by now: only the one it was about is blocked.
+        if (in_array($kind, ['bounced', 'complaint'], true) && $message->person
+            && strcasecmp(trim((string) $message->person->email), trim((string) $message->to_address)) === 0) {
             $message->person->suppressions()->updateOrCreate(
                 ['workspace_id' => $message->workspace_id, 'channel' => 'email'],
                 ['reason' => $kind === 'bounced' ? 'bounce' : 'complaint']
@@ -157,13 +193,39 @@ class ZeptoMailEvents
         return null;
     }
 
+    /**
+     * A time ZeptoMail sent, in the app's own timezone. ZeptoMail writes UTC
+     * and the database holds the app's local time with no zone beside it, so
+     * an unconverted time compares hours early: in Lagos every receipt looked
+     * for an email sent an hour before it was, and took an older one with the
+     * same subject when there was one.
+     */
     protected function time(mixed $value): ?CarbonImmutable
     {
         if (blank($value)) {
             return null;
         }
 
-        return rescue(fn () => CarbonImmutable::parse(is_numeric($value) ? '@'.(int) ((int) $value > 9_999_999_999 ? $value / 1000 : $value) : (string) $value), null, false);
+        return rescue(fn () => CarbonImmutable::parse(is_numeric($value) ? '@'.(int) ((int) $value > 9_999_999_999 ? $value / 1000 : $value) : (string) $value)
+            ->setTimezone(config('app.timezone')), null, false);
+    }
+
+    /**
+     * When it happened, as ZeptoMail tells it, or when the receipt reached us.
+     * Never before the email went out and never in the future.
+     */
+    protected function happenedAt(array $entry, WebhookEvent $event, Message $message): CarbonInterface
+    {
+        $data = $this->list($entry['event_data'] ?? []);
+        $details = $this->list(is_array($data[0] ?? null) ? ($data[0]['details'] ?? []) : []);
+        $at = $this->time(is_array($details[0] ?? null) ? ($details[0]['time'] ?? null) : null)
+            ?? CarbonImmutable::instance($event->created_at ?? now());
+
+        if ($message->sent_at && $at->lt($message->sent_at)) {
+            return CarbonImmutable::instance($message->sent_at);
+        }
+
+        return $at->isFuture() ? CarbonImmutable::now() : $at;
     }
 
     /**

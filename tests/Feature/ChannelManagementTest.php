@@ -145,6 +145,7 @@ class ChannelManagementTest extends TestCase
         $default = $this->smtpChannel($workspace, ['name' => 'Default']);
         $other = $this->smtpChannel($workspace, ['name' => 'Other', 'is_default' => false]);
         $broadcast = $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'July', 'channel' => 'email', 'segment_id' => $workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),
             'template_id' => $this->makeEmailTemplate($workspace)->id, 'channel_id' => $other->id, 'status' => 'completed',
         ]);

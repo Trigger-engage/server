@@ -39,6 +39,7 @@ class BroadcastReportTest extends TestCase
         ];
 
         $broadcast = $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'July update',
             'channel' => 'email',
             'segment_id' => $segment->id,
@@ -106,6 +107,7 @@ class BroadcastReportTest extends TestCase
         $template = $this->makeEmailTemplate($workspace);
         $channel = $this->makeLogEmailChannel($workspace);
         $broadcast = $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Draft', 'channel' => 'email', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => '<p>x</p>',
         ]);
@@ -247,6 +249,7 @@ class BroadcastReportTest extends TestCase
         Person::create(['workspace_id' => $workspace->id, 'external_id' => 'gone', 'email' => 'gone@example.com', 'unsubscribed_at' => now()]);
 
         $broadcast = $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Draft', 'channel' => 'email', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => '<p>x</p>',
         ]);
@@ -280,6 +283,7 @@ class BroadcastReportTest extends TestCase
         Person::create(['workspace_id' => $workspace->id, 'external_id' => 'ok', 'email' => 'ok@example.com']);
 
         $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Draft', 'channel' => 'email', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => '<p>x</p>',
         ]);
@@ -302,6 +306,7 @@ class BroadcastReportTest extends TestCase
         Person::create(['workspace_id' => $workspace->id, 'external_id' => 'email-only', 'email' => 'b@example.com']);
 
         $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'SMS draft', 'channel' => 'sms', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => 'Hi',
         ]);
@@ -328,6 +333,7 @@ class BroadcastReportTest extends TestCase
         Person::create(['workspace_id' => $workspace->id, 'external_id' => null, 'anonymous_id' => 'anon-2']);
 
         $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Push draft', 'channel' => 'push', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => 'Hi',
         ]);

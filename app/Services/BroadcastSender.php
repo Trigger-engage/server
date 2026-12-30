@@ -4,8 +4,10 @@ namespace TriggerEngage\Server\Services;
 
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use TriggerEngage\Server\Events\BroadcastNeedsAttention;
 use TriggerEngage\Server\Jobs\SendBroadcastRecipient;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
@@ -14,6 +16,8 @@ class BroadcastSender
 {
     /** A recipient whose send was cut off before we heard back from the provider. */
     public const CUT_OFF_ERROR = 'Cut off mid-send, so it may or may not have arrived. A retry could send it twice.';
+
+    public const GOAL_NEEDED = 'What should this broadcast get people to do? Choose a goal, or choose "No goal", then send it.';
 
     /** Recipient rows written per statement when a send starts. */
     protected const WRITE_CHUNK = 1000;
@@ -30,11 +34,24 @@ class BroadcastSender
     {
         $this->refuseUnusableLinks($broadcast);
 
-        $recipientIds = DB::transaction(function () use ($broadcast): array {
+        // What we expect it to do, worked out before anyone gets it and kept,
+        // so the report can say whether it did better or worse than that.
+        $forecast = $broadcast->isEditable() && $broadcast->segment
+            ? rescue(fn () => app(BroadcastForecast::class)->for($broadcast), [])
+            : [];
+
+        $recipientIds = DB::transaction(function () use ($broadcast, $forecast): array {
             $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
 
             if ($locked->status !== 'draft') {
                 throw ValidationException::withMessages(['broadcast' => 'This broadcast has already been sent.']);
+            }
+
+            // A host that pulled this code and hasn't migrated yet has nowhere
+            // to keep a "no goal" answer, so it isn't asked for one.
+            $migrated = $locked->hasInsightColumns();
+            if ($migrated && ! $locked->goalIsSettled()) {
+                throw ValidationException::withMessages(['goal' => self::GOAL_NEEDED]);
             }
 
             $personIds = $locked->segment->people()->pluck('people.id');
@@ -46,27 +63,39 @@ class BroadcastSender
             // Under an A/B test each person is given their version now, so a
             // retry or a redelivered job sends them the same one again. With a
             // test group, everyone outside it is held for the winner instead:
-            // a row with no version that the send job ignores.
-            [$variants, $held] = app(BroadcastVariants::class)->split($locked, $personIds);
-            $held = array_flip($held);
-
-            // In batches: one statement for the whole audience binds six
-            // values a person, and MySQL refuses more than 65,535 in one.
+            // a row with no version that the send job ignores. The same goes
+            // for anyone left out to compare with, or given a rest.
             $now = now();
+            $plan = app(BroadcastPlan::class)->for($locked, $personIds, $now);
+
+            // In batches: one statement for the whole audience binds several
+            // values a person, and MySQL refuses more than 65,535 in one.
             foreach ($personIds->chunk(self::WRITE_CHUNK) as $chunk) {
                 $locked->recipients()->insertOrIgnore($chunk->map(fn ($id) => [
                     'broadcast_id' => $locked->id,
                     'person_id' => $id,
-                    'variant' => $variants[$id] ?? null,
-                    'status' => isset($held[$id]) ? BroadcastRecipient::STATUS_HELD : 'queued',
+                    'variant' => $plan['variants'][$id] ?? null,
+                    'status' => match (true) {
+                        isset($plan['resting'][$id]) => 'skipped',
+                        isset($plan['holdout'][$id]) => BroadcastRecipient::STATUS_HOLDOUT,
+                        isset($plan['held'][$id]) => BroadcastRecipient::STATUS_HELD,
+                        default => 'queued',
+                    },
+                    'error' => isset($plan['resting'][$id]) ? AudienceFatigue::SKIP_REASON : null,
+                    ...($locked->best_hour ? ['send_after' => $plan['send_after'][$id] ?? null] : []),
                     'created_at' => $now,
                     'updated_at' => $now,
                 ])->all());
             }
-            $locked->update(['status' => 'sending', 'started_at' => $now]);
+            $locked->update(['status' => 'sending', 'started_at' => $now, ...($migrated ? ['forecast' => $forecast] : [])]);
 
             return $locked->recipients()->where('status', 'queued')->pluck('id')->all();
         });
+
+        // Everyone was left out: nobody's send will finish it.
+        if ($recipientIds === []) {
+            $this->completeIfFinished($broadcast->id);
+        }
 
         $this->dispatch($recipientIds, $afterResponse);
 
@@ -156,6 +185,10 @@ class BroadcastSender
                 'paused_at' => null,
                 'unpaused_at' => $now,
                 'paused_seconds' => $locked->paused_seconds + ($locked->paused_at ? max(0, $now->getTimestamp() - $locked->paused_at->getTimestamp()) : 0),
+                // It stopped itself, and a person has looked and wants it to
+                // carry on. Stopping again a minute later for the same reason
+                // would only fight them.
+                ...($locked->brake_reason ? ['brakes_off' => true] : []),
             ]);
 
             return $locked->recipients()->where('status', 'queued')->pluck('id')->all();
@@ -201,7 +234,10 @@ class BroadcastSender
             }
 
             $now = now();
-            $locked->recipients()->whereKey($ids)->update(['status' => 'queued', 'variant' => $variant, 'winner_send' => true, 'updated_at' => $now]);
+            foreach ($ids->chunk(self::WRITE_CHUNK) as $chunk) {
+                $locked->recipients()->whereKey($chunk)->update(['status' => 'queued', 'variant' => $variant, 'winner_send' => true, 'updated_at' => $now]);
+            }
+            $this->scheduleForBestHour($locked, $ids, $now);
             $locked->update(['status' => 'sending', 'completed_at' => null, 'ab_winner' => $variant, 'ab_winner_sent_at' => $now]);
 
             return $ids->all();
@@ -214,9 +250,11 @@ class BroadcastSender
 
     /**
      * For broadcasts set to pick their own winner: once the wait is over and
-     * the test group has finished, send the leading version to the rest. When
-     * no version is ahead, nothing is sent; the choice is left to a person and
-     * the report says so. Called from engage:tick.
+     * the test group has finished, send the winning version to the rest. Only
+     * a clear win counts (the report's own verdict, 95% confidence). A version
+     * that is a couple of opens ahead is as likely to be the worse one, so the
+     * choice is left to a person and the report says so. Called from
+     * engage:tick.
      *
      * @return array{0: int, 1: int} winners sent, broadcasts left for a person
      */
@@ -234,11 +272,13 @@ class BroadcastSender
             ->whereNull('ab_winner_auto_skipped_at')
             ->whereHas('recipients', fn ($query) => $query->where('status', BroadcastRecipient::STATUS_HELD))
             ->get()
-            ->filter(fn (Broadcast $broadcast) => $broadcast->winnerDueAt()?->lte(now()))
+            ->filter(fn (Broadcast $broadcast) => ! $broadcast->isSteered() && $broadcast->winnerDueAt()?->lte(now()))
             ->each(function (Broadcast $broadcast) use ($variants, &$sent, &$skipped): void {
-                $leading = $variants->results($broadcast)['leading'] ?? null;
+                $results = $variants->results($broadcast);
+                $leading = ($results['verdict'] ?? null) === 'clear' ? $results['leading'] : null;
                 if ($leading === null) {
                     $broadcast->update(['ab_winner_auto_skipped_at' => now()]);
+                    BroadcastNeedsAttention::dispatch($broadcast, 'no_clear_winner');
                     $skipped++;
 
                     return;
@@ -319,7 +359,17 @@ class BroadcastSender
                 if ($broadcast->unpaused_at && (! $lastMoved || $broadcast->unpaused_at->gt($lastMoved))) {
                     $lastMoved = $broadcast->unpaused_at;
                 }
+                // People whose own hour hasn't come yet are not stalled, and
+                // the clock for them starts at that hour.
                 $queued = $broadcast->recipients()->where('status', 'queued');
+                $scheduled = (bool) $broadcast->best_hour;
+                if ($scheduled) {
+                    $queued->where(fn ($query) => $query->whereNull('send_after')->orWhere('send_after', '<=', now()));
+                    $due = (clone $queued)->max('send_after');
+                    if ($due && (! $lastMoved || Carbon::parse($due)->gt($lastMoved))) {
+                        $lastMoved = Carbon::parse($due);
+                    }
+                }
                 $onHold = $unusableRoot !== null && $broadcast->channel === 'email';
 
                 if ($lastMoved && $lastMoved->lt($giveUpBefore)) {
@@ -333,7 +383,13 @@ class BroadcastSender
                     if ((clone $queued)->exists()) {
                         $links->report($unusableRoot);
                     }
-                } elseif ($resumed < $perTick && microtime(true) < $deadline && ($inline || ! $lastMoved || $lastMoved->lte($idleSince))) {
+                } elseif ($resumed < $perTick && microtime(true) < $deadline && ($inline || $scheduled || ! $lastMoved || $lastMoved->lte($idleSince))) {
+                    // On a worker queue, someone whose hour just came has no
+                    // job: the one from the start of the send found it too
+                    // early. Anyone else waits until the send looks stalled.
+                    if ($scheduled && ! $inline && $lastMoved?->gt($idleSince)) {
+                        $queued->whereNotNull('send_after')->whereColumn('updated_at', '<', 'send_after');
+                    }
                     $ids = $queued->orderBy('id')->limit($perTick - $resumed)->pluck('id');
 
                     if (! $inline) {
@@ -433,6 +489,27 @@ class BroadcastSender
     }
 
     /**
+     * Give people who were held back their own hour too, once they are let go.
+     *
+     * @param  Collection<int, int>  $recipientIds
+     */
+    protected function scheduleForBestHour(Broadcast $broadcast, Collection $recipientIds, CarbonInterface $now): void
+    {
+        if (! $broadcast->best_hour) {
+            return;
+        }
+
+        foreach ($recipientIds->chunk(self::WRITE_CHUNK) as $chunk) {
+            $people = $broadcast->recipients()->whereKey($chunk)->pluck('id', 'person_id');
+            $schedule = app(BestHours::class)->schedule($broadcast, $people->keys()->map(fn ($id) => (int) $id)->all(), $now);
+
+            // One statement per hour, not per person.
+            $people->groupBy(fn ($id, $personId) => (string) ($schedule[$personId] ?? ''))
+                ->each(fn (Collection $ids, string $at) => $broadcast->recipients()->whereKey($ids)->update(['send_after' => $at === '' ? null : $at]));
+        }
+    }
+
+    /**
      * Refuse to queue an email whose links would only open on this server,
      * while the draft, the failures or the held group are still untouched.
      */
@@ -458,6 +535,16 @@ class BroadcastSender
         $connection = config('queue.default');
 
         return in_array(config("queue.connections.{$connection}.driver"), ['sync', 'deferred'], true);
+    }
+
+    /**
+     * Send to recipients that were just queued, as a send does.
+     *
+     * @param  array<int, int>  $recipientIds
+     */
+    public function sendNow(array $recipientIds): void
+    {
+        $this->dispatch($recipientIds, false);
     }
 
     /** @param  array<int, int>  $recipientIds */

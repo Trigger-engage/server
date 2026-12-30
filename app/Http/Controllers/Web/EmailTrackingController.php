@@ -23,7 +23,7 @@ class EmailTrackingController extends Controller
 
     public function open(Request $request, int $message): Response
     {
-        rescue(fn () => $this->tracking->recordOpen($message), report: false);
+        rescue(fn () => $this->tracking->recordOpen($message, (string) $request->userAgent(), $request->isMethod('HEAD')), report: false);
 
         return response(base64_decode(self::PIXEL), 200, [
             'Content-Type' => 'image/gif',
@@ -37,7 +37,7 @@ class EmailTrackingController extends Controller
         $url = (string) $request->query('u');
         abort_unless(preg_match('#^https?://#i', $url), 404);
 
-        rescue(fn () => $this->tracking->recordClick($message), report: false);
+        rescue(fn () => $this->tracking->recordClick($message, $url, (string) $request->userAgent(), $request->isMethod('HEAD')), report: false);
 
         return redirect()->away($url);
     }

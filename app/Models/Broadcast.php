@@ -23,6 +23,20 @@ class Broadcast extends Model
         'ab_winner_sent_at' => 'datetime',
         'ab_winner_auto_skipped_at' => 'datetime',
         'goal_window_days' => 'integer',
+        'no_goal' => 'boolean',
+        'holdout_percent' => 'integer',
+        'deadline_at' => 'datetime',
+        'rest_tired' => 'boolean',
+        'best_hour' => 'boolean',
+        'steer_every_hours' => 'integer',
+        'steer_waves' => 'array',
+        'braked_at' => 'datetime',
+        'brakes_off' => 'boolean',
+        'forecast' => 'array',
+        'debrief' => 'array',
+        'debriefed_at' => 'datetime',
+        'stats' => 'array',
+        'stats_at' => 'datetime',
     ];
 
     /** The goal windows the composer offers, in days. */
@@ -58,7 +72,7 @@ class Broadcast extends Model
     public function awaitsAutomaticWinner(): bool
     {
         return $this->status === 'completed'
-            && $this->ab_winner_after_hours !== null
+            && ($this->ab_winner_after_hours !== null || $this->isSteered())
             && $this->ab_winner === null
             && $this->ab_winner_auto_skipped_at === null
             && $this->recipients()->where('status', BroadcastRecipient::STATUS_HELD)->exists();
@@ -139,6 +153,55 @@ class Broadcast extends Model
     public function hasGoal(): bool
     {
         return $this->goal_event_id !== null;
+    }
+
+    /**
+     * Whether the migration that added holdouts, forecasts and the rest has
+     * run. Code reaches a host before its migrations do, and a broadcast that
+     * is going out at that moment has to finish. Only for a loaded broadcast.
+     */
+    public function hasInsightColumns(): bool
+    {
+        return array_key_exists('no_goal', $this->getAttributes());
+    }
+
+    /**
+     * A goal, or someone saying this one has none. Without either the report
+     * can't tell whether it worked, so a send asks first.
+     */
+    public function goalIsSettled(): bool
+    {
+        return $this->hasGoal() || (bool) $this->no_goal;
+    }
+
+    /** The versions are released in waves, more and more to the one doing better. */
+    public function isSteered(): bool
+    {
+        return $this->steer_every_hours !== null && $this->ab_test_percent !== null;
+    }
+
+    /**
+     * When a steered broadcast sends its next wave: the set number of hours
+     * after the last one finished going out. Time paused in between counts,
+     * since people went on opening it.
+     */
+    public function waveDueAt(): ?CarbonInterface
+    {
+        if (! $this->isSteered() || $this->status !== 'completed' || ! $this->completed_at) {
+            return null;
+        }
+
+        return $this->completed_at->copy()->addHours((int) $this->steer_every_hours);
+    }
+
+    /**
+     * Whether a person's opens were recorded apart from the ones a mail app
+     * makes. Every broadcast sent since they were keeps its forecast. Only our
+     * own open pixel can tell; a provider's report just says "opened".
+     */
+    public function tellsRealOpensApart(): bool
+    {
+        return $this->channel !== 'email' || ($this->forecast !== null && config('trigger-engage-server.tracking.opens', true));
     }
 
     public function goalEvent(): BelongsTo

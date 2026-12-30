@@ -196,6 +196,7 @@ class McpDiagnoseDeliveryTest extends TestCase
         $everyone = $this->workspace->segments()->where('type', Segment::TYPE_ALL)->value('id');
         $tobi = $this->identify('user-7', ['email' => 'tobi@example.com']);
         $sent = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'November news', 'channel' => 'email', 'status' => 'completed', 'started_at' => now()->subDay(),
             'segment_id' => $everyone, 'template_id' => $this->template->id, 'channel_id' => $this->channel->id,
         ]);
@@ -212,6 +213,7 @@ class McpDiagnoseDeliveryTest extends TestCase
 
         $vips = Segment::create(['workspace_id' => $this->workspace->id, 'name' => 'VIPs', 'type' => Segment::TYPE_MANUAL]);
         $draft = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'VIP invite', 'channel' => 'email', 'status' => 'draft',
             'segment_id' => $vips->id, 'template_id' => $this->template->id, 'channel_id' => $this->channel->id,
         ]);

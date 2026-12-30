@@ -274,6 +274,7 @@ class ExpoPushTest extends TestCase
         Http::fake(['exp.host/*' => Http::response(['data' => [['status' => 'ok', 'id' => 't1']]], 200)]);
 
         $broadcast = $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Caregiver update', 'channel' => 'push', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => 'Hello',
         ]);
@@ -297,6 +298,7 @@ class ExpoPushTest extends TestCase
         Person::create(['workspace_id' => $workspace->id, 'external_id' => 'no-token']);
 
         $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Draft', 'channel' => 'push', 'segment_id' => $segment->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => 'Hello',
         ]);

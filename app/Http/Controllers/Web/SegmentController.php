@@ -36,6 +36,9 @@ class SegmentController extends Controller
             'countOperators' => SegmentRuleQuery::COUNT_OPERATORS,
             'maxDepth' => SegmentRuleQuery::MAX_DEPTH,
             'segmentOptions' => $workspace->segments()->orderBy('name')->get(['id', 'name', 'type']),
+            'broadcastOptions' => $workspace->broadcasts()->where('status', '!=', 'draft')->latest('id')->limit(200)
+                ->get(['id', 'name', 'goal_event_id'])
+                ->map(fn ($broadcast) => [...$broadcast->only('id', 'name'), 'has_goal' => $broadcast->hasGoal()]),
             'segments' => $workspace->segments()
                 ->with('event:id,name')
                 ->withCount('people')

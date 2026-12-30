@@ -77,6 +77,7 @@ class BroadcastLargeAudienceTest extends TestCase
     protected function makeBroadcast(Workspace $workspace, array $extra = []): Broadcast
     {
         return $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Nominations are open',
             'channel' => 'email',
             'segment_id' => $this->everyone($workspace)->id,

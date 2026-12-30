@@ -71,7 +71,7 @@ class McpDraftingTest extends TestCase
 
         config(['trigger-engage-server.mcp.writes' => true]);
         $tools = collect($this->mcp($this->key, 'tools/list')->json('result.tools'))->keyBy('name');
-        $this->assertCount(35, $tools);
+        $this->assertCount(38, $tools);
         $this->assertFalse($tools['create_template']['annotations']['readOnlyHint']);
         $this->assertFalse($tools['create_template']['annotations']['destructiveHint']);
         $this->assertTrue($tools['update_template']['annotations']['destructiveHint']);
@@ -211,6 +211,7 @@ class McpDraftingTest extends TestCase
         $this->assertSame(0, Message::query()->count());
 
         $sent = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Old', 'channel' => 'email', 'status' => 'completed', 'segment_id' => Segment::query()->where('public_id', $everyone)->value('id'),
             'template_id' => $this->template->id, 'channel_id' => $this->channel->id,
         ]);

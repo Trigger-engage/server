@@ -198,7 +198,6 @@ class EmailTemplateCustomizationTest extends TestCase
             && str_contains($mail->renderedBody, '/unsubscribe/'));
     }
 
-
     public function test_email_send_sets_the_template_reply_to(): void
     {
         Mail::fake();

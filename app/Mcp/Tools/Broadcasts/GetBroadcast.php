@@ -8,6 +8,8 @@ use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Services\BroadcastAudience;
+use TriggerEngage\Server\Services\BroadcastInsights;
+use TriggerEngage\Server\Services\BroadcastOutcomes;
 use TriggerEngage\Server\Services\BroadcastVariants;
 
 class GetBroadcast extends Tool
@@ -32,7 +34,13 @@ class GetBroadcast extends Tool
             .'ab_test lists each version with its sends, opens, clicks, unsubscribes, goal conversions and rates, which '
             .'version leads, and a verdict: too_early, not_clear or clear (95%+ confidence); with a test group, '
             .'ab_test.test_group says how many are held for the winner and which version went to them. goal counts '
-            .'the people who did the goal event within its window.';
+            .'the people who did the goal event within its window, each from their own message. report has the rest: totals '
+            .'(real_opened is people; opened also counts opens a mail app made on its own, and real_opened null means it went '
+            .'out before the two were told apart), lift (against the people left out on purpose: extra is how many did the '
+            .'goal because of the message), money that came in afterwards per event (in the currency\'s smallest unit; never '
+            .'add the rows, since a wallet top-up spent on a purchase is in both), links with people per link, after_click, '
+            .'cost (unsubscribes, spam complaints, bounces, support chats before and after), timing, groups, and forecast '
+            .'against what was expected. brake says why it paused itself. debrief is the summary written two days after.';
     }
 
     public function properties(): array
@@ -87,23 +95,23 @@ class GetBroadcast extends Tool
                 'pending' => (int) (($counts['queued'] ?? 0) + ($counts['sending'] ?? 0)),
                 // Held back by an A/B test group, waiting for the winner.
                 'held' => (int) ($counts['held'] ?? 0),
+                // Left out on purpose, to compare with. Never sent to.
+                'holdout' => (int) ($counts['holdout'] ?? 0),
                 'total' => (int) $counts->sum(),
             ],
             'ab_test' => $this->abTest($broadcast, $context),
             'goal' => $broadcast->isEditable()
                 ? ($broadcast->hasGoal() ? ['event' => $broadcast->goalEvent?->name, 'window_days' => $broadcast->goal_window_days] : null)
                 : $this->variants->goal($broadcast),
-            'reasons' => $broadcast->recipients()
-                ->whereIn('status', ['skipped', 'failed'])
-                ->selectRaw('status, error, count(*) as total')
-                ->groupBy('status', 'error')
-                ->orderByDesc('total')->orderBy('status')->orderBy('error')
-                ->limit(20)
-                ->get()
-                ->map(fn ($reason) => [
-                    'status' => $reason->status,
-                    'reason' => $context->redactor->text($reason->error),
-                    'people' => (int) $reason->total,
+            'report' => $broadcast->isEditable() || ! $broadcast->hasInsightColumns() ? null : app(BroadcastInsights::class)->for($broadcast),
+            'brake' => $broadcast->brake_reason ? ['reason' => $broadcast->brake_reason, 'at' => $context->time($broadcast->braked_at), 'turned_off' => $broadcast->brakes_off] : null,
+            'debrief' => $broadcast->debrief,
+            'reasons' => app(BroadcastOutcomes::class)->reasons($broadcast)
+                ->take(20)
+                ->map(fn (array $reason) => [
+                    'status' => $reason['status'],
+                    'reason' => $context->redactor->text($reason['plain'] ?? $reason['error']),
+                    'people' => $reason['total'],
                 ])->values()->all(),
             'problem_recipients' => $broadcast->recipients()
                 ->whereIn('status', ['skipped', 'failed'])

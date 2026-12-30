@@ -112,6 +112,7 @@ const STATUS_BADGE_STYLES = {
     draft: 'bg-slate-400/10 text-slate-300',
     queued: 'bg-slate-400/10 text-slate-300',
     held: 'bg-sky-400/10 text-sky-200',
+    holdout: 'bg-violet-400/10 text-violet-200',
     skipped: 'bg-amber-400/10 text-amber-200',
     sending: 'bg-amber-400/10 text-amber-200',
     paused: 'bg-amber-400/10 text-amber-200',
@@ -122,8 +123,11 @@ const STATUS_BADGE_STYLES = {
     bounced: 'bg-rose-400/10 text-rose-300',
 };
 
+// Statuses whose own word wouldn't mean much to a reader.
+const STATUS_NAMES = { holdout: 'left out' };
+
 export function StatusBadge({ status }) {
-    return <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_BADGE_STYLES[status] ?? 'bg-slate-400/10 text-slate-300'}`}>{status}</span>;
+    return <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_BADGE_STYLES[status] ?? 'bg-slate-400/10 text-slate-300'}`}>{STATUS_NAMES[status] ?? status}</span>;
 }
 
 export const inputClass = 'mt-1 w-full rounded-lg border border-white/10 bg-slate-900 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/10';

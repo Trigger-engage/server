@@ -6,10 +6,11 @@ use TriggerEngage\Server\Mcp\Context;
 use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Services\BroadcastAudience;
+use TriggerEngage\Server\Services\BroadcastStats;
 
 class ListBroadcasts extends Tool
 {
-    public function __construct(protected BroadcastAudience $audience) {}
+    public function __construct(protected BroadcastAudience $audience, protected BroadcastStats $stats) {}
 
     public function name(): string
     {
@@ -24,7 +25,8 @@ class ListBroadcasts extends Tool
     public function description(): string
     {
         return 'One-off sends to a segment, newest first: channel, status, audience segment, template and delivery '
-            .'channel, and outcome counts (sent, skipped, failed). Drafts carry a pre-send audience estimate: how many '
+            .'channel, outcome counts (sent, skipped, failed) and, once sent, results: people who opened, clicked, '
+            .'unsubscribed and did the goal, with rates. Drafts carry a pre-send audience estimate: how many '
             .'members would actually receive it and how many would be skipped for no address, suppression or a topic opt-out.';
     }
 
@@ -63,6 +65,7 @@ class ListBroadcasts extends Tool
 
         return $this->page($query, $arguments, fn (Broadcast $broadcast) => [
             ...$broadcast->only('id', 'name', 'channel', 'status'),
+            'results' => $this->results($broadcast),
             'segment' => $broadcast->segment?->only('id', 'name'),
             'template' => $broadcast->template?->only('id', 'name'),
             'delivery_channel' => $broadcast->channelConfiguration?->only('id', 'name', 'driver'),
@@ -78,5 +81,19 @@ class ListBroadcasts extends Tool
             'completed_at' => $context->time($broadcast->completed_at),
             'url' => $context->url($broadcast->isEditable() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
         ]);
+    }
+
+    /** @return array<string, mixed>|null */
+    protected function results(Broadcast $broadcast): ?array
+    {
+        if ($broadcast->isEditable()) {
+            return null;
+        }
+
+        $this->stats->freshen(collect([$broadcast]));
+
+        return $broadcast->stats === null ? null : collect($broadcast->stats)->only(
+            'delivered', 'opened', 'real_opened', 'real_open_rate', 'clicked', 'click_rate', 'unsubscribed', 'complained', 'bounced', 'replied', 'converted', 'conversion_rate'
+        )->all();
     }
 }

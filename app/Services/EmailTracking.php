@@ -4,7 +4,9 @@ namespace TriggerEngage\Server\Services;
 
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
+use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\Message;
+use TriggerEngage\Server\Models\MessageClick;
 
 /**
  * Opens and clicks for email, recorded by Trigger Engage itself so they work
@@ -97,15 +99,122 @@ class EmailTracking
         return ! Str::startsWith($url, $own);
     }
 
-    public function recordOpen(int $messageId): void
+    /**
+     * Opens and clicks this soon after the send are a mail server checking the
+     * email on its way in, not somebody reading it.
+     */
+    public const AUTOMATIC_WITHIN_SECONDS = 10;
+
+    /** Clicks kept per message. More than this is a machine, or a test. */
+    protected const MAX_CLICKS_KEPT = 50;
+
+    /** Mail scanners, link checkers and scripts, by a part of their user agent. */
+    protected const MACHINES = [
+        'bot', 'crawl', 'spider', 'scan', 'preview', 'headless', 'python', 'curl', 'wget', 'go-http', 'java/', 'okhttp',
+        'libwww', 'barracuda', 'proofpoint', 'mimecast', 'symantec', 'safelinks', 'messagelabs', 'trendmicro', 'fireeye',
+    ];
+
+    /**
+     * $userAgent is null when it isn't known, which is taken as a person. A
+     * $probe is a HEAD request: a link checker's, never a reader's.
+     */
+    public function recordOpen(int $messageId, ?string $userAgent = null, bool $probe = false): void
     {
-        Message::query()->whereKey($messageId)->whereNull('opened_at')->update(['opened_at' => now()]);
+        $this->stamp($messageId, 'opened_at');
+
+        if (! $this->looksAutomatic($messageId, $userAgent, $probe)) {
+            $this->stamp($messageId, 'human_opened_at');
+        }
     }
 
     /** A click means the email was opened, even when images were blocked. */
-    public function recordClick(int $messageId): void
+    public function recordClick(int $messageId, ?string $url = null, ?string $userAgent = null, bool $probe = false): void
     {
-        Message::query()->whereKey($messageId)->whereNull('clicked_at')->update(['clicked_at' => now()]);
-        $this->recordOpen($messageId);
+        $automatic = $this->looksAutomatic($messageId, $userAgent, $probe);
+
+        // A scanner follows every link in the email. Counting that as a click
+        // would make a filtered inbox look like the keenest reader.
+        if (! $automatic) {
+            $this->stamp($messageId, 'clicked_at');
+        }
+        $this->stamp($messageId, 'opened_at');
+
+        if (! $automatic) {
+            $this->stamp($messageId, 'human_opened_at');
+        }
+        if ($url !== null) {
+            $this->keepClick($messageId, $url, $automatic);
+        }
+    }
+
+    /**
+     * A link as it is stored and grouped: without its fragment, and with the
+     * value of anything personal in it (a token, an address, an id) blanked
+     * out. Otherwise one button would show up once per person who pressed it.
+     */
+    public static function linkFor(string $url): string
+    {
+        $url = Str::before($url, '#');
+        $query = Str::contains($url, '?') ? Str::after($url, '?') : '';
+        $base = Str::before($url, '?');
+
+        if ($query === '') {
+            return rtrim($base, '/') ?: $base;
+        }
+
+        $kept = collect(explode('&', $query))->filter()->map(function (string $pair): string {
+            [$key, $value] = array_pad(explode('=', $pair, 2), 2, '');
+            $plain = rawurldecode($value);
+            $personal = strlen($plain) > 40 || Str::contains($plain, '@') || preg_match('/^\d{3,}$/', $plain)
+                || preg_match('/(^|[_\-])(token|signature|sig|expires|email|phone|user|person|secret|key|hash|id)($|[_\-])/i', $key);
+
+            return $personal ? $key.'=…' : $pair;
+        });
+
+        return (rtrim($base, '/') ?: $base).'?'.$kept->implode('&');
+    }
+
+    protected function stamp(int $messageId, string $column): void
+    {
+        Message::query()->whereKey($messageId)->whereNull($column)->update([$column => now()]);
+    }
+
+    protected function keepClick(int $messageId, string $url, bool $automatic): void
+    {
+        if (MessageClick::query()->where('message_id', $messageId)->count() >= self::MAX_CLICKS_KEPT) {
+            return;
+        }
+
+        $link = self::linkFor($url);
+        MessageClick::query()->create([
+            'message_id' => $messageId,
+            'broadcast_id' => BroadcastRecipient::query()->where('message_id', $messageId)->value('broadcast_id'),
+            'url' => $link,
+            'url_key' => sha1($link),
+            'automatic' => $automatic,
+            'clicked_at' => now(),
+        ]);
+    }
+
+    /**
+     * Whether a machine opened or clicked. Apple Mail loads every image on its
+     * own servers, read or not, and gives only "Mozilla/5.0" as its name.
+     */
+    protected function looksAutomatic(int $messageId, ?string $userAgent, bool $probe): bool
+    {
+        if ($probe) {
+            return true;
+        }
+
+        if ($userAgent !== null) {
+            $agent = strtolower(trim($userAgent));
+            if ($agent === '' || $agent === 'mozilla/5.0' || Str::contains($agent, self::MACHINES)) {
+                return true;
+            }
+        }
+
+        $sentAt = Message::query()->whereKey($messageId)->first(['id', 'sent_at'])?->sent_at;
+
+        return $sentAt !== null && abs(now()->getTimestamp() - $sentAt->getTimestamp()) < self::AUTOMATIC_WITHIN_SECONDS;
     }
 }

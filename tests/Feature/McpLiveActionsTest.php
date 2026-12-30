@@ -64,6 +64,7 @@ class McpLiveActionsTest extends TestCase
     protected function draftBroadcast(): int
     {
         return $this->tool($this->key, 'create_broadcast_draft', [
+            'no_goal' => true,
             'name' => 'November note',
             'segment_id' => $this->workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),
             'template_id' => $this->template->id,
@@ -80,7 +81,7 @@ class McpLiveActionsTest extends TestCase
 
         config(['trigger-engage-server.mcp.live' => true]);
         $tools = collect($this->mcp($this->key, 'tools/list')->json('result.tools'))->keyBy('name');
-        $this->assertCount(42, $tools);
+        $this->assertCount(45, $tools);
         $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => false, 'openWorldHint' => false],
             collect($tools['send_broadcast']['annotations'])->except('title')->all());
         $this->assertTrue($this->tool($this->key, 'get_workspace')['mcp']['can_act']);
@@ -273,6 +274,7 @@ class McpLiveActionsTest extends TestCase
         $ada = $this->identify('user-1', ['email' => 'ada@example.com']);
         $tobi = $this->identify('user-2', ['email' => 'tobi@example.com']);
         $broadcast = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'October note', 'channel' => 'email', 'status' => 'completed', 'completed_at' => now(),
             'segment_id' => $this->workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),
             'template_id' => $this->template->id, 'channel_id' => $this->channel->id,
@@ -296,6 +298,7 @@ class McpLiveActionsTest extends TestCase
     {
         $people = array_map(fn (int $n) => $this->identify("user-{$n}", ['email' => "user-{$n}@example.com"]), [1, 2, 3]);
         $broadcast = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'October note', 'channel' => 'email', 'status' => 'sending', 'started_at' => now(),
             'segment_id' => $this->workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),
             'template_id' => $this->template->id, 'channel_id' => $this->channel->id,

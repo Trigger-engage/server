@@ -271,7 +271,6 @@ class ManagementUiTest extends TestCase
             );
     }
 
-
     /**
      * A push template's deep link and an email's reply-to are not layout
      * settings; the editor must hand them back and every save must keep them.

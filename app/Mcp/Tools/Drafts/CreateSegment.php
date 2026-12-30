@@ -35,7 +35,7 @@ class CreateSegment extends Tool
         return 'Create an audience. A rule segment is filled straight away from its rules (test them first with '
             .'preview_segment) and then kept up to date by the engine. A manual segment starts empty for the team to fill '
             .'in the dashboard. Filling it records no segment_entered events, so creating a segment starts no journey. '
-            .'Rule shape: {"match":"all"|"any","conditions":[...]} with attribute, event, segment and group conditions '
+            .'Rule shape: {"match":"all"|"any","conditions":[...]} with attribute, event, segment, broadcast and group conditions '
             .'(attribute operators: '.implode(', ', SegmentRuleQuery::OPERATORS).').';
     }
 

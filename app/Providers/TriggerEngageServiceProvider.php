@@ -11,6 +11,7 @@ use TriggerEngage\Laravel\Contracts\Dispatcher;
 use TriggerEngage\Server\Console\Commands\CreateWorkspace;
 use TriggerEngage\Server\Console\Commands\EngageTick;
 use TriggerEngage\Server\Console\Commands\InstallTriggerEngage;
+use TriggerEngage\Server\Console\Commands\ReplayReceipts;
 use TriggerEngage\Server\Contracts\WebPushLinks;
 use TriggerEngage\Server\Contracts\WorkspaceResolver;
 use TriggerEngage\Server\Engine\Channels\WebLinksOnly;
@@ -64,7 +65,7 @@ class TriggerEngageServiceProvider extends ServiceProvider
         $this->registerRoutes();
 
         if ($this->app->runningInConsole()) {
-            $this->commands([InstallTriggerEngage::class, CreateWorkspace::class, EngageTick::class]);
+            $this->commands([InstallTriggerEngage::class, CreateWorkspace::class, EngageTick::class, ReplayReceipts::class]);
             $this->publishes([$this->root.'/config/trigger-engage-server.php' => config_path('trigger-engage-server.php')], 'trigger-engage-config');
 
             $assetSource = is_dir($this->root.'/dist/build') ? $this->root.'/dist/build' : $this->root.'/public/build';

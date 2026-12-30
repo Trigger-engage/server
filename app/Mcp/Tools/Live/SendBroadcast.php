@@ -10,6 +10,7 @@ use TriggerEngage\Server\Mcp\ToolError;
 use TriggerEngage\Server\Mcp\Tools\Live\Concerns\ConfirmsLiveAction;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Services\BroadcastAudience;
+use TriggerEngage\Server\Services\BroadcastForecast;
 use TriggerEngage\Server\Services\BroadcastSender;
 use TriggerEngage\Server\Services\BroadcastVariants;
 use TriggerEngage\Server\Services\EmailLinks;
@@ -74,6 +75,10 @@ class SendBroadcast extends Tool
             throw new ToolError('This broadcast has lost its segment or its delivery channel. Fix it in the dashboard.');
         }
 
+        if ($subject->hasInsightColumns() && ! $subject->goalIsSettled()) {
+            throw new ToolError("Broadcast \"{$subject->name}\" has no goal yet. Ask the person what it should get people to do, then set goal_event with update_broadcast_draft, or no_goal true if there is nothing to count.");
+        }
+
         if ($this->audience->estimate($subject)['sendable'] === 0) {
             throw new ToolError("Nobody in segment \"{$subject->segment->name}\" can receive this {$subject->channel}: everyone would be skipped. See get_broadcast for why.");
         }
@@ -91,7 +96,9 @@ class SendBroadcast extends Tool
             $subject->only('name', 'subject', 'body', 'preheader', 'settings', 'from_name', 'from_address', 'segment_id', 'channel_id', 'subscription_topic_id'),
             // Versions live in their own rows, so editing one doesn't touch the
             // broadcast's updated_at: they have to be in here themselves.
-            $subject->only('ab_metric', 'ab_test_percent', 'ab_winner_after_hours'),
+            $subject->only('ab_metric', 'ab_test_percent', 'ab_winner_after_hours', 'steer_every_hours'),
+            $subject->only('goal_event_id', 'goal_window_days', 'no_goal', 'holdout_percent', 'rest_tired', 'best_hour'),
+            $subject->deadline_at?->getTimestamp(),
             $subject->variants->map->only('key', 'weight', 'subject', 'preheader', 'body')->values()->all(),
             $subject->updated_at?->getTimestamp(),
             $subject->segment->people()->count(),
@@ -116,6 +123,10 @@ class SendBroadcast extends Tool
             'subject' => $context->redactor->text($content->subject),
             'message_start' => $context->redactor->text($excerpt).($cut ? '…' : ''),
             'ab_test' => $this->abTest($subject, $context),
+            'goal' => $subject->hasGoal() ? ['event' => $subject->goalEvent?->name, 'window_days' => $subject->goal_window_days] : null,
+            // Who it leaves out on purpose, what it will probably do and
+            // whether these people have had a lot from us lately.
+            'forecast' => $subject->hasInsightColumns() ? rescue(fn () => app(BroadcastForecast::class)->for($subject)) : null,
             'cannot_be_undone' => true,
             'url' => $context->url('broadcasts.edit', $subject),
         ];
@@ -149,7 +160,8 @@ class SendBroadcast extends Tool
             'held_for_winner' => $total - $testing,
             'winner' => match (true) {
                 ! $broadcast->ab_test_percent => 'No test group: every version goes to its full share now.',
-                (bool) $broadcast->ab_winner_after_hours => "The leading version goes to the held people {$broadcast->ab_winner_after_hours} hours after sending. If no version leads then, a person picks on the delivery report.",
+                $broadcast->isSteered() => "The held people get it in growing waves, {$broadcast->steer_every_hours} hours apart, more of them with the version doing better. It pauses itself if it is going wrong.",
+                (bool) $broadcast->ab_winner_after_hours => "The winning version goes to the held people {$broadcast->ab_winner_after_hours} hours after sending, if it clearly won. If none did, a person picks on the delivery report.",
                 default => 'A person picks the version the held people get, on the delivery report.',
             },
         ];

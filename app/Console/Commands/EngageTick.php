@@ -11,12 +11,16 @@ use TriggerEngage\Server\Engine\SegmentManager;
 use TriggerEngage\Server\Jobs\AdvanceAutomationRun;
 use TriggerEngage\Server\Jobs\PollExpoPushReceipts;
 use TriggerEngage\Server\Models\AutomationRun;
+use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\RunEventWait;
 use TriggerEngage\Server\Models\RunGoalSubscription;
 use TriggerEngage\Server\Models\RunStep;
+use TriggerEngage\Server\Services\BroadcastBrakes;
+use TriggerEngage\Server\Services\BroadcastDebrief;
 use TriggerEngage\Server\Services\BroadcastSender;
+use TriggerEngage\Server\Services\BroadcastSteering;
 
 class EngageTick extends Command
 {
@@ -30,10 +34,17 @@ class EngageTick extends Command
         [$redispatched, $abandoned] = $this->resumeStalledRuns();
         $this->cancelFinishedGoalSubscriptions();
         $this->collectExpoPushReceipts();
+        // Brakes first: a broadcast that is going wrong stops before this run
+        // sends any more of it.
+        $migrated = (bool) $this->isolatedResult(fn () => Broadcast::query()->latest('id')->first()?->hasInsightColumns(), false);
+        $braked = $migrated ? $this->isolatedResult(fn () => app(BroadcastBrakes::class)->check(), 0) : 0;
         [$winners] = $this->isolatedResult(fn () => $broadcasts->sendDueWinners(), [0, 0]);
+        $waves = $migrated ? $this->isolatedResult(fn () => app(BroadcastSteering::class)->steer(), 0) : 0;
         // After the winners, so a winner sent just now on a sync queue starts
         // going out in this same run.
         [$broadcastSends, $cutOff, $givenUp] = $this->isolatedResult(fn () => $broadcasts->resumeStalled(), [0, 0, 0]);
+
+        $debriefs = $migrated ? $this->isolatedResult(fn () => app(BroadcastDebrief::class)->writeDue(), 0) : 0;
 
         // Behavioural audiences whose conditions are time-bound (e.g. "inactive
         // for 14 days") drift purely as time passes, so sweep stale ones here.
@@ -57,7 +68,7 @@ class EngageTick extends Command
             $this->isolated(fn () => $eventWaits->resolveTimeout((int) $waitId));
         }
 
-        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s), sent or re-dispatched {$broadcastSends} broadcast recipient(s), settled {$cutOff} cut-off send(s), gave up on {$givenUp} stale recipient(s).");
+        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s), sent or re-dispatched {$broadcastSends} broadcast recipient(s), settled {$cutOff} cut-off send(s), gave up on {$givenUp} stale recipient(s), paused {$braked} broadcast(s) that were going wrong, sent {$waves} wave(s), wrote {$debriefs} debrief(s).");
 
         return self::SUCCESS;
     }

@@ -113,6 +113,7 @@ class SubscriptionPreferencesTest extends TestCase
         // The draft snapshots the template's topic.
         $this->post('/app/broadcasts', ['name' => 'Reminder', 'channel' => 'email', 'segment_id' => $segmentId, 'template_id' => $template->id, 'channel_id' => $channel->id], $this->authHeaders($workspace, $key));
         $broadcast = Broadcast::sole();
+        $broadcast->update(['no_goal' => true]);
         $this->assertSame($rowTopic->id, $broadcast->subscription_topic_id);
 
         $this->get('/app/broadcasts', $this->authHeaders($workspace, $key))->assertInertia(fn (Assert $page) => $page
