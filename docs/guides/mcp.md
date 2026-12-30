@@ -106,6 +106,7 @@ and Claude Desktop ask before each call.
 | `duplicate_template` | Copies a template under a new name | The way to change a live template: edit the copy, point a journey draft at it |
 | `create_segment` | A rule or manual segment, filled straight away | Filled **without** `segment_entered` events, so no journey starts |
 | `update_segment` | Renames a segment or replaces its rules (filled quietly again) | New rules are **refused** for a segment a live journey uses, or that other segments' rules include |
+| `create_segment_from_broadcast` | A segment of the people behind one result of a sent broadcast, such as those who clicked but didn't do its goal | Keeps itself up to date and messages nobody |
 | `create_broadcast_draft` / `update_broadcast_draft` | A campaign to a segment, content copied from a template, with its audience estimate. `ab_test` sets up an [A/B test](./ab-testing.md#broadcasts): versions, leader metric, test group and automatic winner | Stays a draft; only drafts can be edited; a person presses Send |
 | `create_automation_draft` / `update_automation_draft` / `discard_automation_draft` | A journey as the editor's own step list, built and checked by the editor's own builder | Saved beside the live version, which keeps running; a person publishes it from the editor |
 | `send_test` | Emails a template or broadcast draft, filled in for a real person or the sample, with "[Test]" in the subject | Only to the caller's own address, which the host sets; no message is logged |

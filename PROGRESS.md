@@ -889,3 +889,25 @@ Added 2026-12-28. Once a broadcast started there was no way to stop it.
 - **Migration.** `paused_at`, `unpaused_at` and `paused_seconds` on `broadcasts`. Pausing needs it;
   sends already going out finish without it.
 - Tests: `BroadcastPauseTest` (18) and one in `McpLiveActionsTest`.
+
+## Broadcast reports say what a send did, and sends look after themselves (v0.2.0)
+
+Added 2026-12-30.
+
+- **The report** now has opens (real ones apart from the ones a mail app makes by itself), clicks per
+  link, what people did after clicking, money per event, results by group, time to open, and what the
+  send cost: unsubscribes, spam reports, bounces, support chats and replies. Any result can be saved as
+  a segment. The broadcast list and **Compare broadcasts** show the same numbers side by side.
+- **Before sending**, every broadcast needs a goal or a "No goal". The composer forecasts opens and
+  clicks and says when an A/B test is too small. It can leave some people out to compare with, skip
+  people who may be tired of messages, and send at each person's usual hour.
+- **While sending**, a broadcast pauses itself on bounces, spam reports or a run of failures, or when
+  the people left out do better. The rest of an A/B test can go out in batches that favour the version
+  doing better. An automatic winner is only sent when it has clearly won.
+- **Two days after**, a debrief is written on the report and `BroadcastDebriefed` fires.
+- **Fixed:** ZeptoMail receipts were read as local time when they are UTC, so a delivery could land on
+  the wrong email. Goals now count from each person's own send. The same failure with a different
+  request id is one row, not hundreds.
+- **After upgrading:** migrate, then `php artisan engage:replay-receipts --dry-run` and again without
+  the flag to put past receipts on the right messages.
+- Tests: `BroadcastInsightsTest`, `BroadcastControlTest`. Guide: `docs/guides/broadcast-reports.md`.

@@ -124,7 +124,7 @@ export function liftText(lift, words) {
     }
     return {
         title: 'We can’t say this message made a difference',
-        body: `The people who didn’t get it ${did} just as often.`,
+        body: 'The difference below could just be luck. To be sure, leave out more people next time.',
     };
 }
 

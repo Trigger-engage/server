@@ -119,7 +119,7 @@ class BroadcastOutcomes
         }
 
         foreach (self::RATES as $key => $rate) {
-            $numbers[$rate] = $sent > 0 && $numbers[$key] !== null ? $this->percent($numbers[$key], $sent) : null;
+            $numbers[$rate] = $sent > 0 && $numbers[$key] !== null ? self::percent($numbers[$key], $sent) : null;
         }
 
         return $numbers;
@@ -129,7 +129,7 @@ class BroadcastOutcomes
      * Complaints are judged in hundredths of a percent, so a rate that would
      * round to nothing keeps a second decimal.
      */
-    protected function percent(int $count, int $of): float
+    public static function percent(int $count, int $of): float
     {
         $rate = $count / $of * 100;
 

@@ -334,7 +334,7 @@ class BroadcastControlTest extends TestCase
         $people = $this->people(100);
         foreach ([4, 6] as $clicks) {
             $past = $this->broadcast(['started_at' => now()->subDays(20), 'completed_at' => now()->subDays(20)]);
-            $past->update(['stats' => ['sent' => 100, 'open_rate' => 20, 'click_rate' => $clicks, 'unsubscribe_rate' => 0]]);
+            $past->update(['stats' => ['sent' => 100, 'open_rate' => 20, 'click_rate' => $clicks, 'unsubscribe_rate' => 0], 'stats_at' => now()]);
         }
         $broadcast = $this->draft();
 
@@ -349,6 +349,21 @@ class BroadcastControlTest extends TestCase
         Message::query()->whereIn('person_id', $people->take(30)->pluck('id'))->update(['clicked_at' => now(), 'opened_at' => now()]);
         $check = collect($this->deferred("/app/broadcasts/{$broadcast->id}", 'Broadcasts/Show', 'insights')['forecast'])->keyBy('key');
         $this->assertSame([30, 'above'], [$check['clicked']['actual'], $check['clicked']['verdict']]);
+    }
+
+    public function test_the_forecast_counts_past_broadcasts_nobody_has_counted_yet(): void
+    {
+        $people = $this->people(60);
+        foreach ([30, 20] as $daysAgo) {
+            $past = $this->broadcast(['started_at' => now()->subDays($daysAgo), 'completed_at' => now()->subDays($daysAgo)]);
+            $people->each(fn ($person) => $this->deliver($past, $person));
+            $this->assertNull($past->refresh()->stats);
+        }
+
+        $forecast = app(BroadcastForecast::class)->for($this->draft());
+
+        $this->assertSame(['same_segment', 2], [$forecast['based_on'], $forecast['broadcasts']]);
+        $this->assertSame(60, $past->refresh()->stats['sent']);
     }
 
     public function test_the_forecast_says_when_an_ab_test_is_too_small_and_when_it_misses_the_deadline(): void

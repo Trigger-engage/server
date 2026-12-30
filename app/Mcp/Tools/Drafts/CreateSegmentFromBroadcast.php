@@ -22,7 +22,7 @@ class CreateSegmentFromBroadcast extends Tool
 
     public function title(): string
     {
-        return 'Make an audience from a broadcast\'s results';
+        return 'Make a segment from a broadcast\'s results';
     }
 
     public function description(): string

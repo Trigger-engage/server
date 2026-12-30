@@ -74,8 +74,8 @@ class BroadcastLift
         return [
             'sent' => $sentDid,
             'holdout' => $heldDid,
-            'sent_rate' => $sent > 0 ? round($sentDid / $sent * 100, 2) : null,
-            'holdout_rate' => $held > 0 ? round($heldDid / $held * 100, 2) : null,
+            'sent_rate' => $sent > 0 ? BroadcastOutcomes::percent($sentDid, $sent) : null,
+            'holdout_rate' => $held > 0 ? BroadcastOutcomes::percent($heldDid, $held) : null,
             ...self::compare($sentDid, $sent, $heldDid, $held),
         ];
     }

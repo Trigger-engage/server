@@ -256,7 +256,7 @@ function NextAudiences({ broadcast, totals, goal }) {
 export function Debrief({ debrief, writtenAt }) {
     if (!debrief) return null;
     return <section className="mt-6 rounded-2xl border border-emerald-400/20 bg-emerald-400/[0.04] p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="font-semibold">How it went</h2><span className="text-xs text-slate-400">Written {new Date(writtenAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, two days after it finished</span></div>
+        <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="font-semibold">How it went</h2><span className="text-xs text-slate-400">Written {new Date(writtenAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span></div>
         <p className="mt-3 text-base text-slate-100">{debrief.headline}</p>
         {debrief.lines.length > 0 && <ul className="mt-3 space-y-1.5 text-sm leading-6 text-slate-300">{debrief.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
         {debrief.next.length > 0 && <div className="mt-4 border-t border-white/10 pt-4"><h3 className="text-sm font-medium text-emerald-200">What to do now</h3><ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-6 text-slate-300">{debrief.next.map((line) => <li key={line}>{line}</li>)}</ul></div>}

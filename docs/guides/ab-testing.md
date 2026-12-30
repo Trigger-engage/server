@@ -117,7 +117,9 @@ A broadcast can test 2–4 versions of its message.
    out where they can be told apart, but clicks or a goal say more.
 4. Read the size hint under the versions. It estimates the smallest gap this audience can
    reliably detect (95% confidence, 80% power), from the workspace's own rate for the channel
-   over the last 90 days, or a typical rate when there are fewer than 200 recent sends.
+   over the last 90 days, or a typical rate when there are fewer than 200 recent sends. With a
+   test group it counts only the group. When it sends in batches it counts everyone, because every
+   batch is part of the test.
 5. **Send a test** of any version to an address you type (email only). It saves your edits first,
    puts `[Test]` in the subject, and fills in the sample preview profile.
 6. Send. The confirmation says how many versions go out.
@@ -198,8 +200,7 @@ The A/B results stay the test group's own numbers after the winner goes out. The
 is left out of them, because the rest of the audience would otherwise swamp that version's
 rates. The report says which version went to the rest and when.
 
-**Sending the winner automatically.** Tick **Send the leader automatically after** and set the
-hours (1–168). `engage:tick` sends the leading version once that many hours have passed since
+**Sending the winner automatically.** Choose **Send the winner after** and set the hours (1–168). `engage:tick` sends the leading version once that many hours have passed since
 the broadcast started and the test group has finished, if it has **clearly won** (95% confidence,
 the report's own verdict). If none has, nothing is sent on its own: the report says so,
 `BroadcastNeedsAttention` fires, and the choice is left to you.

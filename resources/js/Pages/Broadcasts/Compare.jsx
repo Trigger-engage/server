@@ -79,8 +79,16 @@ const COLUMNS = [
     { key: 'click_rate', label: 'Clicked', percent: true },
     { key: 'conversion_rate', label: 'Reached the goal', percent: true, needsGoal: true },
     { key: 'money', label: 'Money that came in', money: true },
-    { key: 'unsubscribe_rate', label: 'Unsubscribed', percent: true },
+    // Fewer is better.
+    { key: 'unsubscribe_rate', label: 'Unsubscribed', percent: true, lowest: true },
 ];
+
+function BroadcastName({ broadcast }) {
+    return <>
+        <Link href={engagePath(`broadcasts/${broadcast.id}`)} className="font-medium text-slate-100 hover:text-emerald-300">{broadcast.name}</Link>
+        <span className="mt-0.5 block text-xs text-slate-400">{[CHANNELS[broadcast.channel], broadcast.segment?.name, broadcast.started_at && new Date(broadcast.started_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(' · ')}</span>
+    </>;
+}
 
 function Table({ broadcasts }) {
     const [sort, setSort] = useState('click_rate');
@@ -89,7 +97,11 @@ function Table({ broadcasts }) {
         return column.value ? column.value(broadcast.stats) : (broadcast.stats[column.key] ?? null);
     };
     const by = COLUMNS.find((column) => column.key === sort);
-    const rows = [...broadcasts].sort((a, b) => (read(b, by) ?? -1) - (read(a, by) ?? -1));
+    const worst = by.lowest ? Infinity : -1;
+    const rows = [...broadcasts].sort((a, b) => {
+        const [x, y] = [read(a, by) ?? worst, read(b, by) ?? worst];
+        return x === y ? 0 : (by.lowest ? x > y : x < y) ? 1 : -1;
+    });
     const show = (broadcast, column) => {
         const value = read(broadcast, column);
         if (value === null) return <span className="text-slate-500">–</span>;
@@ -99,13 +111,21 @@ function Table({ broadcasts }) {
 
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">Every broadcast</h2>
-        <p className="mt-1 text-xs text-slate-400">Click the top of any column to see the best ones first. For older emails, we also counted the ones the mail app opened by itself, so compare clicks when you can.</p>
-        <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[52rem] text-left text-sm">
-            <thead><tr className="text-xs text-slate-400"><th className="pb-3 pr-4 font-medium">Broadcast</th>{COLUMNS.map((column) => <th key={column.key} aria-sort={sort === column.key ? 'descending' : undefined} className="pb-3 pl-4 text-right font-medium"><button type="button" onClick={() => setSort(column.key)} className={sort === column.key ? 'text-emerald-300' : 'hover:text-slate-200'}>{column.label}{sort === column.key && ' ↓'}</button></th>)}</tr></thead>
+        <p className="mt-1 text-xs text-slate-400"><span className="hidden md:inline">Click the top of any column to see the best ones first. </span>For older emails, we also counted the ones the mail app opened by itself, so compare clicks when you can.</p>
+        <label className="mt-4 block text-xs text-slate-400 md:hidden">Show the best ones first by<select className={`${inputClass} mt-1`} value={sort} onChange={(event) => setSort(event.target.value)}>{COLUMNS.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}</select></label>
+        {/* Seven columns don't fit a phone, so there each broadcast lists its own numbers. */}
+        <ul className="mt-4 divide-y divide-white/[0.07] md:hidden">{rows.map((broadcast) => <li key={broadcast.id} className="py-4">
+            <BroadcastName broadcast={broadcast} />
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">{COLUMNS.map((column) => <div key={column.key} className="flex items-baseline justify-between gap-2">
+                <dt className={sort === column.key ? 'text-emerald-300' : 'text-slate-400'}>{column.label}</dt>
+                <dd className="tabular-nums text-slate-200">{show(broadcast, column)}</dd>
+            </div>)}</dl>
+        </li>)}</ul>
+        <div className="mt-4 hidden overflow-x-auto md:block"><table className="w-full min-w-[52rem] text-left text-sm">
+            <thead><tr className="text-xs text-slate-400"><th className="pb-3 pr-4 font-medium">Broadcast</th>{COLUMNS.map((column) => <th key={column.key} aria-sort={sort === column.key ? (column.lowest ? 'ascending' : 'descending') : undefined} className="pb-3 pl-4 text-right font-medium"><button type="button" onClick={() => setSort(column.key)} className={sort === column.key ? 'text-emerald-300' : 'hover:text-slate-200'}>{column.label}{sort === column.key && (column.lowest ? ' ↑' : ' ↓')}</button></th>)}</tr></thead>
             <tbody className="divide-y divide-white/[0.07]">{rows.map((broadcast) => <tr key={broadcast.id}>
                 <td className="max-w-xs py-3 pr-4">
-                    <Link href={engagePath(`broadcasts/${broadcast.id}`)} className="font-medium text-slate-100 hover:text-emerald-300">{broadcast.name}</Link>
-                    <span className="mt-0.5 block text-xs text-slate-400">{[CHANNELS[broadcast.channel], broadcast.segment?.name, broadcast.started_at && new Date(broadcast.started_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })].filter(Boolean).join(' · ')}</span>
+                    <BroadcastName broadcast={broadcast} />
                 </td>
                 {COLUMNS.map((column) => <td key={column.key} className="py-3 pl-4 text-right tabular-nums text-slate-200">{show(broadcast, column)}</td>)}
             </tr>)}</tbody>

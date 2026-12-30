@@ -97,10 +97,12 @@ class BroadcastForecast
             ->where('channel', $broadcast->channel)
             ->where('status', 'completed')
             ->where('started_at', '>=', now()->subDays(self::LOOK_BACK_DAYS))
-            ->whereNotNull('stats')
+            ->with('workspace', 'template')
             ->latest('started_at')
             ->limit(40)
-            ->get(['id', 'segment_id', 'stats'])
+            ->get()
+            // After an upgrade nobody has counted the old ones yet.
+            ->tap(fn (Collection $sent) => app(BroadcastStats::class)->freshen($sent))
             ->filter(fn (Broadcast $sent) => ($sent->stats['sent'] ?? 0) >= self::MIN_SENT);
 
         $same = $past->where('segment_id', $broadcast->segment_id);

@@ -5,6 +5,12 @@ import { count, forecastBasis, peopleText, sendingTime } from '../lib/broadcastC
 const labelClass = 'block text-xs font-medium uppercase tracking-wider text-slate-400';
 const smallInput = `${inputClass.replace('w-full', 'w-20')} mt-0`;
 
+// Events in plain words. Two that share the same words also show their own name.
+function goalOptions(events) {
+    const same = (title) => events.filter((event) => event.words.title === title).length > 1;
+    return events.map(({ id, name, words }) => ({ id, label: same(words.title) ? `${words.title} (${name})` : words.title })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
 /** What this broadcast is for. It can't be sent until this is answered. */
 export function GoalPanel({ events, windows, eventId, windowDays, noGoal, onChange, onWindow, error, editable }) {
     const answered = Boolean(eventId) || noGoal;
@@ -15,7 +21,7 @@ export function GoalPanel({ events, windows, eventId, windowDays, noGoal, onChan
             <label className={labelClass}>Goal<select className={inputClass} disabled={!editable} value={eventId ? String(eventId) : noGoal ? 'none' : ''} onChange={(e) => onChange(e.target.value === 'none' ? { goal: null, none: true } : { goal: e.target.value ? Number(e.target.value) : null, none: false })}>
                 <option value="">Choose a goal</option>
                 <option value="none">No goal, this is just for their information</option>
-                {events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}
+                {goalOptions(events).map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
             </select></label>
             {eventId && <label className={labelClass}>Count people who do it within<select className={inputClass} disabled={!editable} value={windowDays ?? 7} onChange={(e) => onWindow(Number(e.target.value))}>{windows.map((days) => <option key={days} value={days}>{count(days, 'day')}</option>)}</select></label>}
         </div>

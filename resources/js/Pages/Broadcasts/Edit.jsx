@@ -177,7 +177,7 @@ function AbTestPanel({ channel, variants, metric, hasGoal, goalWords, audience, 
             </div>)}
         </div>
         {metric === 'opened' && channel === 'email' && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-5 text-amber-100">Some mail apps open emails on their own. We leave those out where we can tell, but clicks or your goal will show you the real winner better.</p>}
-        <GapHint variants={variants} metric={metric} audience={audience} baselines={baselines} testPercent={testPercent} />
+        <GapHint variants={variants} metric={metric} audience={audience} baselines={baselines} testPercent={steerEveryHours ? null : testPercent} />
         {editable && variants.length < 4 && <button type="button" className={`${secondaryButtonClass} mt-4`} onClick={add}>Add version {KEYS[variants.length]}</button>}
         <TestGroupSettings versions={variants.length} percent={testPercent} hours={winnerAfterHours} steer={steerEveryHours} goalWords={goalWords} audienceTotal={audienceTotal} editable={editable} onChange={onTestGroupChange} />
         <FieldError message={variantError || errors.ab_test_percent || errors.ab_winner_after_hours || errors.steer_every_hours} />
@@ -241,6 +241,7 @@ function TestGroupSettings({ versions, percent, hours, steer, goalWords, audienc
 
 const METRIC_NAMES = { opened: 'open rate', clicked: 'click rate', converted: 'goal conversion rate' };
 
+// Batches keep testing until everyone has it, so there the whole audience counts.
 // Before a send, how big a gap this audience can pick up: the smallest
 // difference a test detects at 95% confidence and 80% power, from the
 // workspace's own recent rate (or a typical one). It tells people when a
