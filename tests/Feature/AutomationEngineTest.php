@@ -429,6 +429,7 @@ class AutomationEngineTest extends TestCase
         Http::assertSent(fn ($request) => $request['include_aliases']['external_id'] === ['user-42']);
     }
 
+
     public function test_onesignal_push_carries_the_template_deep_link_and_data(): void
     {
         Http::fake(['api.onesignal.com/*' => Http::response(['id' => 'push-123'])]);
@@ -450,7 +451,7 @@ class AutomationEngineTest extends TestCase
 
         $this->postJson('/api/v1/events', ['name' => 'remind', 'person_id' => 'user-42', 'data' => ['therapist_id' => 7, 'step' => 'a2']], $this->authHeaders($workspace, $key))->assertAccepted();
 
-        $message = Message::query()->sole();
+        $message = \TriggerEngage\Server\Models\Message::query()->sole();
         Http::assertSent(fn ($request) => $request['url'] === 'mytherapistng://book/7?source=welcome'
             && $request['data']['campaign'] === 'welcome_a2'
             && $request['data']['trigger_engage_message_id'] === $message->id);
