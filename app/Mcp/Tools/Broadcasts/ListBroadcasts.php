@@ -80,7 +80,7 @@ class ListBroadcasts extends Tool
             'started_at' => $context->time($broadcast->started_at),
             'completed_at' => $context->time($broadcast->completed_at),
             'url' => $context->url($broadcast->isEditable() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
-        ]);
+        ], fn ($broadcasts) => $this->stats->freshen($broadcasts));
     }
 
     /** @return array<string, mixed>|null */
@@ -89,8 +89,6 @@ class ListBroadcasts extends Tool
         if ($broadcast->isEditable()) {
             return null;
         }
-
-        $this->stats->freshen(collect([$broadcast]));
 
         return $broadcast->stats === null ? null : collect($broadcast->stats)->only(
             'delivered', 'opened', 'real_opened', 'real_open_rate', 'clicked', 'click_rate', 'unsubscribed', 'complained', 'bounced', 'replied', 'converted', 'conversion_rate'

@@ -100,14 +100,15 @@ return new class extends Migration
 
     /**
      * Events are marked as carrying an amount when one arrives. Mark the ones
-     * that already do from their latest occurrence, so broadcasts sent before
-     * today show what they brought in too.
+     * that already do from their latest few, so broadcasts sent before today
+     * show what they brought in too. Not only the last one: a free session
+     * comes in as the same event as a paid one, with no amount.
      */
     private function markMoneyEvents(): void
     {
         foreach (DB::table('events')->where('carries_money', false)->pluck('id') as $eventId) {
-            $payload = DB::table('event_occurrences')->where('event_id', $eventId)->orderByDesc('id')->value('payload');
-            if (is_numeric(json_decode((string) $payload, true)['amount_minor'] ?? null)) {
+            $latest = DB::table('event_occurrences')->where('event_id', $eventId)->orderByDesc('id')->limit(50)->pluck('payload');
+            if ($latest->contains(fn ($payload) => is_numeric(json_decode((string) $payload, true)['amount_minor'] ?? null))) {
                 DB::table('events')->where('id', $eventId)->update(['carries_money' => true]);
             }
         }

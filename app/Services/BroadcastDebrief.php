@@ -2,6 +2,7 @@
 
 namespace TriggerEngage\Server\Services;
 
+use Illuminate\Support\Facades\Cache;
 use TriggerEngage\Server\Events\BroadcastDebriefed;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
@@ -39,8 +40,10 @@ class BroadcastDebrief
             ->whereHas('recipients', fn ($query) => $query->where('status', 'sent'))
             ->with('goalEvent', 'variants', 'template')
             ->orderBy('id')
-            ->limit(self::PER_TICK)
-            ->get();
+            ->limit(50)
+            ->get()
+            ->reject(fn (Broadcast $broadcast) => Cache::has($this->failedKey($broadcast)))
+            ->take(self::PER_TICK);
 
         return $due->filter(function (Broadcast $broadcast): bool {
             // Claimed first, so two ticks can't both post it.
@@ -49,13 +52,32 @@ class BroadcastDebrief
                 return false;
             }
 
-            $debrief = $this->write($broadcast);
-            $this->stats->refresh($broadcast);
-            Broadcast::withoutTimestamps(fn () => $broadcast->forceFill(['debrief' => $debrief])->save());
-            rescue(fn () => BroadcastDebriefed::dispatch($broadcast, $debrief));
+            try {
+                $debrief = $this->write($broadcast);
+                $this->stats->refresh($broadcast);
+                Broadcast::withoutTimestamps(fn () => $broadcast->forceFill(['debrief' => $debrief])->save());
+            } catch (\Throwable $exception) {
+                // Let go of it and look again in an hour, not every minute.
+                report($exception);
+                Cache::put($this->failedKey($broadcast), true, now()->addHour());
+                Broadcast::query()->whereKey($broadcast->id)->toBase()->update(['debriefed_at' => null]);
+
+                return false;
+            }
+
+            // Sent before this version was installed: its report gets a debrief,
+            // but nobody needs a pile of old news the day they upgrade.
+            if ($broadcast->forecast !== null) {
+                rescue(fn () => BroadcastDebriefed::dispatch($broadcast, $debrief));
+            }
 
             return true;
         })->count();
+    }
+
+    protected function failedKey(Broadcast $broadcast): string
+    {
+        return "trigger-engage:debrief-failed:{$broadcast->id}";
     }
 
     /** @return array{headline: string, lines: array<int, string>, next: array<int, string>} */

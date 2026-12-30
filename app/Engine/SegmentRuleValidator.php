@@ -196,13 +196,18 @@ class SegmentRuleValidator
             $this->fail(sprintf('"%s" had no goal, so we can\'t make this list.', $broadcast->name));
         }
 
-        $link = $condition['link'] ?? null;
+        // Dropping a link we can't read would turn "clicked this link" into
+        // "clicked anything", and message people who never saw it.
+        $link = filled($condition['link'] ?? null) ? $condition['link'] : null;
+        if ($link !== null && ! (is_string($link) && preg_match('/^[0-9a-f]{40}$/', $link))) {
+            $this->fail('Unknown link. Use the key the broadcast\'s report gives for it.');
+        }
 
         return [
             'kind' => 'broadcast',
             'broadcast_id' => $broadcast->id,
             'result' => $result,
-            'link' => is_string($link) && preg_match('/^[0-9a-f]{40}$/', $link) ? $link : null,
+            'link' => $link,
         ];
     }
 

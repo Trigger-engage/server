@@ -274,23 +274,25 @@ class BroadcastSender
             ->get()
             ->filter(fn (Broadcast $broadcast) => ! $broadcast->isSteered() && $broadcast->winnerDueAt()?->lte(now()))
             ->each(function (Broadcast $broadcast) use ($variants, &$sent, &$skipped): void {
-                $results = $variants->results($broadcast);
-                $leading = ($results['verdict'] ?? null) === 'clear' ? $results['leading'] : null;
-                if ($leading === null) {
-                    $broadcast->update(['ab_winner_auto_skipped_at' => now()]);
-                    BroadcastNeedsAttention::dispatch($broadcast, 'no_clear_winner');
-                    $skipped++;
-
-                    return;
-                }
-
                 try {
+                    $results = $variants->results($broadcast);
+                    $leading = ($results['verdict'] ?? null) === 'clear' ? $results['leading'] : null;
+                    if ($leading === null) {
+                        $broadcast->update(['ab_winner_auto_skipped_at' => now()]);
+                        BroadcastNeedsAttention::dispatch($broadcast, 'no_clear_winner');
+                        $skipped++;
+
+                        return;
+                    }
+
                     $this->sendWinner($broadcast, $leading);
                     $sent++;
                 } catch (ValidationException) {
                     // A person sent it, or paused the broadcast, between the
                     // query and here; or email is on hold and the next run
                     // tries again.
+                } catch (\Throwable $exception) {
+                    report($exception); // And the others still get theirs.
                 }
             });
 
@@ -390,7 +392,10 @@ class BroadcastSender
                     if ($scheduled && ! $inline && $lastMoved?->gt($idleSince)) {
                         $queued->whereNotNull('send_after')->whereColumn('updated_at', '<', 'send_after');
                     }
-                    $ids = $queued->orderBy('id')->limit($perTick - $resumed)->pluck('id');
+                    // Whoever's hour came last goes first. When more people share
+                    // an hour than can be sent to in it, the wait is theirs
+                    // and not everybody else's.
+                    $ids = $queued->when($scheduled, fn ($query) => $query->orderByDesc('send_after'))->orderBy('id')->limit($perTick - $resumed)->pluck('id');
 
                     if (! $inline) {
                         // A backed-up queue may still hold the original jobs.
@@ -493,20 +498,21 @@ class BroadcastSender
      *
      * @param  Collection<int, int>  $recipientIds
      */
-    protected function scheduleForBestHour(Broadcast $broadcast, Collection $recipientIds, CarbonInterface $now): void
+    public function scheduleForBestHour(Broadcast $broadcast, Collection $recipientIds, CarbonInterface $now): void
     {
         if (! $broadcast->best_hour) {
             return;
         }
 
-        foreach ($recipientIds->chunk(self::WRITE_CHUNK) as $chunk) {
-            $people = $broadcast->recipients()->whereKey($chunk)->pluck('id', 'person_id');
-            $schedule = app(BestHours::class)->schedule($broadcast, $people->keys()->map(fn ($id) => (int) $id)->all(), $now);
+        $people = $recipientIds->chunk(self::WRITE_CHUNK)
+            ->flatMap(fn (Collection $chunk) => $broadcast->recipients()->whereKey($chunk->values())->toBase()->get(['id', 'person_id']))
+            ->pluck('id', 'person_id');
+        $schedule = app(BestHours::class)->schedule($broadcast, $people->keys()->map(fn ($id) => (int) $id)->all(), $now);
 
-            // One statement per hour, not per person.
-            $people->groupBy(fn ($id, $personId) => (string) ($schedule[$personId] ?? ''))
-                ->each(fn (Collection $ids, string $at) => $broadcast->recipients()->whereKey($ids)->update(['send_after' => $at === '' ? null : $at]));
-        }
+        // One statement per hour, not per person.
+        $people->groupBy(fn ($id, $personId) => (string) ($schedule[$personId] ?? ''))
+            ->each(fn (Collection $ids, string $at) => $ids->chunk(self::WRITE_CHUNK)
+                ->each(fn (Collection $chunk) => $broadcast->recipients()->whereKey($chunk->values())->update(['send_after' => $at === '' ? null : $at])));
     }
 
     /**
@@ -524,6 +530,12 @@ class BroadcastSender
         if (($root = $links->unusableSendingRoot()) !== null) {
             throw ValidationException::withMessages(['broadcast' => $links->sendRefusal($root)]);
         }
+    }
+
+    /** People engage:tick can send to in an hour, or null when a worker queue does the sending. */
+    public function perHour(): ?int
+    {
+        return $this->runsInline() ? max(1, (int) config('trigger-engage-server.broadcasts.per_tick', 100)) * 60 : null;
     }
 
     /**

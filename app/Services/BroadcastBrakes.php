@@ -31,10 +31,17 @@ class BroadcastBrakes
         'min_sent' => 100,
     ];
 
-    /** With this many clicks expected, none at all happens by chance under 1% of the time. */
-    protected const EXPECTED_CLICKS = 5;
+    /**
+     * Clicks expected in the end, going by the worst of our recent broadcasts.
+     * About a third of them come in the first hour, so with ten expected, none
+     * by then is rarely chance.
+     */
+    protected const EXPECTED_CLICKS = 10;
 
-    public function __construct(protected BroadcastSender $sender, protected BroadcastVariants $variants) {}
+    /** Broadcasts to go by before no clicks at all says anything. */
+    protected const MIN_HISTORY = 3;
+
+    public function __construct(protected BroadcastSender $sender) {}
 
     /** Check everything still going out. Called from engage:tick. */
     public function check(): int
@@ -46,13 +53,15 @@ class BroadcastBrakes
                 ->where('status', 'sending')
                 ->orWhere(fn ($query) => $query->where('status', 'completed')->whereNull('ab_winner')->whereNotNull('ab_test_percent')->where('started_at', '>=', now()->subDays(14))))
             ->where('brakes_off', false)
-            ->with('template', 'variants')
+            ->with('template')
             ->get()
             ->filter(fn (Broadcast $broadcast) => $broadcast->canBePaused())
             ->each(function (Broadcast $broadcast) use (&$braked): void {
-                $reason = $this->reason($broadcast);
-                if ($reason !== null && $this->stop($broadcast, $reason)) {
-                    $braked++;
+                try {
+                    $reason = $this->reason($broadcast);
+                    $braked += $reason !== null && $this->stop($broadcast, $reason) ? 1 : 0;
+                } catch (\Throwable $exception) {
+                    report($exception); // And the others are still checked.
                 }
             });
 
@@ -101,9 +110,11 @@ class BroadcastBrakes
     }
 
     /**
-     * Clicks this many people would usually have made by now. Zero when we
-     * can't say: nothing to click, clicks not tracked, or no history of our
-     * own to go by.
+     * Clicks this many people would make even if this were our worst recent
+     * broadcast. Zero when we can't say: nothing to click, clicks not tracked,
+     * or too few broadcasts to go by. Journeys don't count, since a reminder
+     * gets far more clicks than a newsletter, and neither do broadcasts from
+     * before a scanner's clicks were left out. Those have no forecast.
      */
     protected function expectedClicks(Broadcast $broadcast, int $settled): float
     {
@@ -112,8 +123,18 @@ class BroadcastBrakes
             return 0;
         }
 
-        $usual = $this->variants->baselines($broadcast);
+        $rates = Broadcast::query()
+            ->where('workspace_id', $broadcast->workspace_id)
+            ->where('channel', 'email')
+            ->where('status', 'completed')
+            ->whereNotNull('forecast')
+            ->whereNotNull('stats')
+            ->latest('started_at')
+            ->limit(10)
+            ->get(['id', 'stats'])
+            ->filter(fn (Broadcast $sent) => ($sent->stats['sent'] ?? 0) >= 100)
+            ->map(fn (Broadcast $sent) => (float) ($sent->stats['click_rate'] ?? 0));
 
-        return $usual['source'] === 'history' ? $settled * $usual['clicked'] : 0;
+        return $rates->count() >= self::MIN_HISTORY ? $settled * $rates->min() / 100 : 0;
     }
 }

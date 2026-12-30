@@ -64,6 +64,8 @@ class BroadcastSteering
                 } catch (ValidationException) {
                     // Paused or sent by a person since the list was read, or
                     // email is on hold: the next run looks again.
+                } catch (\Throwable $exception) {
+                    report($exception); // And the others still get theirs.
                 }
             });
 
@@ -195,7 +197,7 @@ class BroadcastSteering
         $recipientIds = DB::transaction(function () use ($broadcast, $shares): array {
             $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
             if ($locked->status !== 'completed' || $locked->ab_winner !== null) {
-                throw ValidationException::withMessages(['broadcast' => 'This broadcast has moved on.']);
+                throw ValidationException::withMessages(['broadcast' => 'This broadcast was paused or finished just now.']);
             }
 
             $held = $locked->recipients()->where('status', BroadcastRecipient::STATUS_HELD)->pluck('id');
@@ -207,7 +209,8 @@ class BroadcastSteering
 
             // The next wave would come after the deadline, or leave a handful
             // behind: this is the last one, so nobody misses out.
-            $nextAt = now()->addHours((int) $locked->steer_every_hours);
+            // With each person's own hour, a wave takes up to a day to go out.
+            $nextAt = now()->addHours((int) $locked->steer_every_hours + ($locked->best_hour ? 24 : 0));
             if (($locked->deadline_at && $nextAt->gte($locked->deadline_at)) || $held->count() - $size < $last / 2) {
                 $size = $held->count();
             }
@@ -226,6 +229,7 @@ class BroadcastSteering
                 $people[$key] = $count;
                 $offset += $count;
             }
+            $this->sender->scheduleForBestHour($locked, $wave, $now);
 
             $locked->update([
                 'status' => 'sending',

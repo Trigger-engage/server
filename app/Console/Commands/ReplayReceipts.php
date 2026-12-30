@@ -48,12 +48,26 @@ class ReplayReceipts extends Command
         // First let go of every email a stored webhook was tied to, then match
         // them all again in the order they arrived. In one pass, a webhook
         // could find its email still taken by one that belongs elsewhere.
-        $stored()->chunkById(self::CHUNK, fn ($chunk) => $events->forget($chunk->flatMap(fn (WebhookEvent $event) => $events->requestIds($event))->unique()->values()->all()));
+        $affected = [];
+        $stored()->chunkById(self::CHUNK, function ($chunk) use ($events, &$affected): void {
+            $ids = $chunk->flatMap(fn (WebhookEvent $event) => $events->requestIds($event))->unique()->values()->all();
+            $events->forget($ids);
+            $affected += array_fill_keys($ids, true);
+        });
 
-        $matched = 0;
-        $stored()->chunkById(self::CHUNK, function ($chunk) use ($events, &$matched): void {
+        // Letting go of an email drops what older webhooks said about it too,
+        // so those are read again as well, whatever --since says.
+        $since = $this->option('since') ? Carbon::parse($this->option('since')) : null;
+        $matched = $total = 0;
+        WebhookEvent::query()->where('provider', 'zeptomail')->chunkById(self::CHUNK, function ($chunk) use ($events, $affected, $since, &$matched, &$total): void {
             foreach ($chunk as $event) {
-                $counts = rescue(fn () => $events->apply($event), ['matched' => 0, 'unmatched' => 0]);
+                if ($since && $event->created_at->lt($since) && ! array_intersect_key($affected, array_flip($events->requestIds($event)))) {
+                    continue;
+                }
+
+                $total++;
+                $handled = $event->processed_at !== null && $event->error === null;
+                $counts = rescue(fn () => $events->apply($event, block: ! $handled), ['matched' => 0, 'unmatched' => 0]);
                 $matched += $counts['matched'] > 0 ? 1 : 0;
                 $event->update([
                     'processed_at' => now(),

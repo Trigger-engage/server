@@ -48,7 +48,7 @@ function lessonText({ channel, kind, value, rate, rest_rate: rest }) {
 
 function Lessons({ lessons, compared }) {
     return <section className={`${panelClass} mt-6`}>
-        <h2 className="font-semibold">What makes people click</h2>
+        <h2 className="font-semibold">What the best ones have in common</h2>
         {lessons.length === 0
             ? <p className="mt-2 text-sm leading-6 text-slate-400">{compared < 6
                 ? `You have ${count(compared, 'broadcast')} we can learn from. We need at least 6, each sent to 50 people or more.`

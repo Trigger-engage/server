@@ -47,7 +47,8 @@ class EmailReplies
             ->latest('id')
             ->first();
 
-        if ($message && $message->replied_at === null) {
+        // The column is missing on a host that hasn't migrated yet.
+        if ($message && array_key_exists('replied_at', $message->getAttributes()) && $message->replied_at === null) {
             // Nobody answers an email they haven't opened.
             $message->update([
                 'replied_at' => $at,

@@ -130,7 +130,8 @@ class Ingest
             throw $exception;
         }
 
-        $this->noteMoney($event, $payload['data'] ?? []);
+        // Only for reports, so it must never stop a journey from starting.
+        rescue(fn () => $this->noteMoney($event, $payload['data'] ?? []));
 
         ProcessEventOccurrence::dispatch($occurrence->id);
 

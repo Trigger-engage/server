@@ -20,6 +20,7 @@ use TriggerEngage\Server\Models\RunStep;
 use TriggerEngage\Server\Services\BroadcastBrakes;
 use TriggerEngage\Server\Services\BroadcastDebrief;
 use TriggerEngage\Server\Services\BroadcastSender;
+use TriggerEngage\Server\Services\BroadcastStats;
 use TriggerEngage\Server\Services\BroadcastSteering;
 
 class EngageTick extends Command
@@ -66,6 +67,11 @@ class EngageTick extends Command
 
         foreach ($dueEventWaits as $waitId) {
             $this->isolated(fn () => $eventWaits->resolveTimeout((int) $waitId));
+        }
+
+        // Last, because nobody is waiting for it.
+        if ($migrated) {
+            $this->isolated(fn () => app(BroadcastStats::class)->refreshDue());
         }
 
         $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s), sent or re-dispatched {$broadcastSends} broadcast recipient(s), settled {$cutOff} cut-off send(s), gave up on {$givenUp} stale recipient(s), paused {$braked} broadcast(s) that were going wrong, sent {$waves} wave(s), wrote {$debriefs} debrief(s).");

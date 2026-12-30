@@ -8,15 +8,19 @@ use TriggerEngage\Server\Models\Broadcast;
 
 /**
  * How much of an audience has had enough of us lately: people who got several
- * messages in the past week, or whose last few all went unopened. The next
- * email to them is the one they unsubscribe from or mark as spam.
+ * messages in the past week, or who left the last few emails unopened. The next
+ * one is the one they unsubscribe from or mark as spam.
  */
 class AudienceFatigue
 {
     /** This many messages in seven days, from anything Trigger Engage sends. */
     public const A_WEEK = 3;
 
-    /** This many in LOOK_BACK_DAYS without opening or clicking a single one. */
+    /**
+     * This many emails in LOOK_BACK_DAYS without opening or clicking a single
+     * one. Emails only: nobody can open an SMS, and a push that was read on the
+     * lock screen looks just like one that was ignored.
+     */
     public const IGNORED = 5;
 
     protected const LOOK_BACK_DAYS = 60;
@@ -71,7 +75,7 @@ class AudienceFatigue
 
     protected function ignoring(): string
     {
-        return '(coalesce(lately.messages, 0) >= '.self::IGNORED.' and coalesce(lately.engaged, 0) = 0)';
+        return '(coalesce(lately.emails, 0) >= '.self::IGNORED.' and coalesce(lately.engaged, 0) = 0)';
     }
 
     protected function members(Broadcast $broadcast): Builder
@@ -83,8 +87,8 @@ class AudienceFatigue
             ->groupBy('person_id')
             ->select('person_id')
             ->selectRaw('sum(case when sent_at >= ? then 1 else 0 end) as week', [now()->subDays(7)])
-            ->selectRaw('count(*) as messages')
-            ->selectRaw('count(coalesce(opened_at, clicked_at)) as engaged');
+            ->selectRaw("sum(case when channel = 'email' then 1 else 0 end) as emails")
+            ->selectRaw("sum(case when channel = 'email' and coalesce(opened_at, clicked_at) is not null then 1 else 0 end) as engaged");
 
         return DB::table('segment_person')
             ->leftJoinSub($lately, 'lately', 'lately.person_id', '=', 'segment_person.person_id')

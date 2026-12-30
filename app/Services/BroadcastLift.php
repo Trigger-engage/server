@@ -93,13 +93,12 @@ class BroadcastLift
 
         [$p1, $p2] = [$sentDid / $sent, $heldDid / $held];
         $gap = $p1 - $p2;
-        $error = sqrt($p1 * (1 - $p1) / $sent + $p2 * (1 - $p2) / $held);
-        // With nobody on one side the plain formula calls its rate certain.
-        if ($sentDid === 0 || $heldDid === 0) {
-            $pooled = ($sentDid + $heldDid) / ($sent + $held);
-            $error = sqrt($pooled * (1 - $pooled) * (1 / $sent + 1 / $held));
-        }
-        [$low, $high] = [$gap - 1.96 * $error, $gap + 1.96 * $error];
+        // Newcombe's interval, from each side's own range. The usual formula is
+        // far too sure when few people do the goal: with one person out of the
+        // 1,390 left out, it takes that rate as good as exact.
+        [[$low1, $high1], [$low2, $high2]] = [self::range($p1, $sent), self::range($p2, $held)];
+        $low = $gap - sqrt(($p1 - $low1) ** 2 + ($high2 - $p2) ** 2);
+        $high = $gap + sqrt(($high1 - $p1) ** 2 + ($p2 - $low2) ** 2);
 
         return [
             'verdict' => $low > 0 ? 'better' : ($high < 0 ? 'worse' : 'not_clear'),
@@ -148,6 +147,21 @@ class BroadcastLift
             ->sortByDesc('extra')
             ->values()
             ->all();
+    }
+
+    /**
+     * Where the real rate could be, at 95% confidence (Wilson).
+     *
+     * @return array{0: float, 1: float}
+     */
+    protected static function range(float $rate, int $people): array
+    {
+        $z = 1.96;
+        $middle = $rate + $z ** 2 / (2 * $people);
+        $spread = $z * sqrt($rate * (1 - $rate) / $people + $z ** 2 / (4 * $people ** 2));
+        $scale = 1 + $z ** 2 / $people;
+
+        return [max(0.0, ($middle - $spread) / $scale), min(1.0, ($middle + $spread) / $scale)];
     }
 
     protected function arms(Broadcast $broadcast): Builder

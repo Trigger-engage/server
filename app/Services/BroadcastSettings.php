@@ -3,6 +3,7 @@
 namespace TriggerEngage\Server\Services;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use TriggerEngage\Server\Models\Broadcast;
 
@@ -36,6 +37,12 @@ class BroadcastSettings
      */
     public function changes(array $data, ?Broadcast $broadcast, string $timezone): array
     {
+        // A host that has this code but not the migration yet has nowhere to
+        // keep these. Its drafts still have to save.
+        if (! ($broadcast ? $broadcast->hasInsightColumns() : Schema::hasColumn('broadcasts', 'no_goal'))) {
+            return [];
+        }
+
         $changes = array_intersect_key($data, self::rules());
         $hasGoal = array_key_exists('goal_event_id', $data) ? filled($data['goal_event_id']) : (bool) $broadcast?->hasGoal();
         $holdout = array_key_exists('holdout_percent', $changes) ? $changes['holdout_percent'] : $broadcast?->holdout_percent;

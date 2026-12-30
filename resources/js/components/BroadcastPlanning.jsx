@@ -47,7 +47,7 @@ export function SendingPanel({ data, onChange, errors, goal, timezone, editable 
             </Choice>
             <Choice checked={data.rest_tired} disabled={!editable} onChange={(on) => onChange({ rest_tired: on })}
                 title="Skip people who may be tired of our messages"
-                text="They got 3 or more messages from us in the last 7 days, or didn’t open any of the last 5 we sent them." />
+                text="They got 3 or more messages from us in the last 7 days, or didn’t open any of the last 5 emails we sent them." />
             <Choice checked={data.best_hour} disabled={!editable} onChange={(on) => onChange({ best_hour: on })}
                 title="Send to each person at the time they usually open our messages"
                 text="It will go out over the next 24 hours. If we don’t know someone’s usual time, we’ll use the time most people open." />

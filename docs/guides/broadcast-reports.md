@@ -19,11 +19,12 @@ not sent anything (`status = holdout`). They are the only way to know what the m
 sides are counted over the same dates, and the report says it's too early until each side has 30 people
 and they have reached the goal 10 times between them.
 
-**Skip people who may be tired of your messages.** 3 or more messages in the last 7 days, or none of their last 5 opened.
+**Skip people who may be tired of your messages.** 3 or more messages in the last 7 days, or none of their last 5 emails opened.
 They are recorded as skipped, with the reason.
 
 **Send at each person's best hour.** Learned from their own opens and clicks in the last 180 days (at
-least 3), otherwise the hour most people open. Everyone gets it within 24 hours.
+least 3), otherwise the hour most people open. When more people share that hour than `engage:tick` can send
+to in it, they are spread over the hours around it. Everyone gets it within about a day.
 
 ## What the report counts
 
@@ -51,7 +52,8 @@ row. The full text is under **Full error**.
 
 - 2% or more bounced (and at least 5)
 - 0.25% or more marked it as spam (and at least 3)
-- nobody clicked, when your own history says at least 5 people should have
+- nobody clicked, when even your worst recent broadcast would have got at least 10 clicks from this many
+  people. It needs 3 earlier broadcasts to go by
 - on a self-steering test: the people left out are reaching the goal more
 
 It says why on the report and fires `BroadcastNeedsAttention`. After somebody unpauses it, it doesn't

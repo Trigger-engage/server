@@ -69,7 +69,7 @@ class BroadcastController extends Controller
                 // Drafts get a pre-send audience estimate so the send confirmation
                 // can say "sends to 3 of 8" BEFORE the surprise, not after it.
                 'audience' => $broadcast->status === 'draft' ? $this->audiencePreview($broadcast) : null,
-                'needs_goal' => $broadcast->status === 'draft' && ! $broadcast->goalIsSettled(),
+                'needs_goal' => $broadcast->status === 'draft' && $broadcast->hasInsightColumns() && ! $broadcast->goalIsSettled(),
             ]),
         ]);
     }
@@ -181,7 +181,7 @@ class BroadcastController extends Controller
         $metric = $data['ab_metric'] ?? null;
         $testPercent = isset($data['ab_test_percent']) ? (int) $data['ab_test_percent'] : null;
         $winnerAfterHours = isset($data['ab_winner_after_hours']) ? (int) $data['ab_winner_after_hours'] : null;
-        $steerEveryHours = isset($data['steer_every_hours']) ? (int) $data['steer_every_hours'] : null;
+        $steerEveryHours = isset($data['steer_every_hours']) && $broadcast->hasInsightColumns() ? (int) $data['steer_every_hours'] : null;
         $goal = $request->has('goal_event_id') ? [
             'goal_event_id' => $data['goal_event_id'] ?? null,
             'goal_window_days' => filled($data['goal_event_id'] ?? null) ? ($data['goal_window_days'] ?? 7) : null,

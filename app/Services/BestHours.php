@@ -85,12 +85,24 @@ class BestHours
         $own = $this->forPeople($broadcast->workspace_id, $personIds);
         $usual = $this->forWorkspace($broadcast->workspace_id);
 
+        // Everyone we know too little about shares the usual hour, and that can
+        // be more people than an hour is enough for. Spread them over the hours
+        // around it, or an 8pm send would still be going out after midnight.
+        $perHour = app(BroadcastSender::class)->perHour();
+        $hoursNeeded = $perHour ? (int) ceil((count($personIds) - count($own)) / $perHour) : 1;
+        $unknown = 0;
+
         $schedule = [];
         foreach ($personIds as $personId) {
             $hour = $own[$personId] ?? $usual;
-            $at = $hour === null || $hour === (int) $now->format('G') ? null : Carbon::instance($now)->setTime($hour, 0);
-            if ($at && $at->lt($now)) {
+            $shift = isset($own[$personId]) || $hoursNeeded < 2 ? 0 : intdiv($unknown++, $perHour) - intdiv($hoursNeeded, 2);
+            $at = $hour === null || ($hour === (int) $now->format('G') && $shift <= 0) ? null : Carbon::instance($now)->setTime($hour, 0);
+            if ($at && $at->lt($now) && $hour !== (int) $now->format('G')) {
                 $at = $at->addDay();
+            }
+            $at = $at?->addHours($shift);
+            if ($at && $at->lte($now)) {
+                $at = null;
             }
             $schedule[$personId] = $at && $broadcast->deadline_at && $at->gte($broadcast->deadline_at) ? null : $at;
         }

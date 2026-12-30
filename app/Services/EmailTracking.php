@@ -105,7 +105,10 @@ class EmailTracking
      */
     public const AUTOMATIC_WITHIN_SECONDS = 10;
 
-    /** Clicks kept per message. More than this is a machine, or a test. */
+    /**
+     * Clicks kept per message, a person's and a scanner's apart so that one
+     * can't use up the other's. More than this is a machine, or a test.
+     */
     protected const MAX_CLICKS_KEPT = 50;
 
     /** Mail scanners, link checkers and scripts, by a part of their user agent. */
@@ -181,7 +184,7 @@ class EmailTracking
 
     protected function keepClick(int $messageId, string $url, bool $automatic): void
     {
-        if (MessageClick::query()->where('message_id', $messageId)->count() >= self::MAX_CLICKS_KEPT) {
+        if (MessageClick::query()->where('message_id', $messageId)->where('automatic', $automatic)->count() >= self::MAX_CLICKS_KEPT) {
             return;
         }
 
@@ -207,7 +210,8 @@ class EmailTracking
         }
 
         if ($userAgent !== null) {
-            $agent = strtolower(trim($userAgent));
+            // Cubot is a make of phone, not a bot.
+            $agent = str_replace('cubot', '', strtolower(trim($userAgent)));
             if ($agent === '' || $agent === 'mozilla/5.0' || Str::contains($agent, self::MACHINES)) {
                 return true;
             }

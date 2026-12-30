@@ -6,6 +6,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 class Broadcast extends Model
 {
@@ -89,7 +90,12 @@ class Broadcast extends Model
             return null;
         }
 
-        return $this->started_at->copy()->addHours($this->ab_winner_after_hours)->addSeconds((int) $this->paused_seconds);
+        // When each person gets it at their own hour, the test group takes up
+        // to a day to go out. Counted from the start, the wait would be over
+        // before the last of them had a chance to open it.
+        $from = $this->best_hour ? $this->completed_at : $this->started_at;
+
+        return $from?->copy()->addHours($this->ab_winner_after_hours)->addSeconds((int) $this->paused_seconds);
     }
 
     /**
@@ -162,7 +168,10 @@ class Broadcast extends Model
      */
     public function hasInsightColumns(): bool
     {
-        return array_key_exists('no_goal', $this->getAttributes());
+        // A row made in this request doesn't hold the columns the database
+        // filled in, so there the table has to be asked.
+        return array_key_exists('no_goal', $this->getAttributes())
+            || ($this->wasRecentlyCreated && Schema::hasColumn('broadcasts', 'no_goal'));
     }
 
     /**

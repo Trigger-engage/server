@@ -33,7 +33,7 @@ class BroadcastOutcomes
     /** Every outcome as one row; group it by a column to split it. */
     public function query(Broadcast $broadcast): Builder
     {
-        $query = $this->base()->where('broadcast_recipients.broadcast_id', $broadcast->id);
+        $query = $this->base($broadcast->hasInsightColumns())->where('broadcast_recipients.broadcast_id', $broadcast->id);
 
         if ($broadcast->hasGoal() && $broadcast->started_at) {
             // Each person's window opens when their own message went out. A
@@ -53,9 +53,15 @@ class BroadcastOutcomes
         return $query;
     }
 
-    /** The same counts without a goal, for reading many broadcasts at once. */
-    public function base(): Builder
+    /**
+     * The counts without a goal. $migrated is false on a host that has this
+     * code but not its columns yet: what they hold counts as none.
+     */
+    public function base(bool $migrated = true): Builder
     {
+        $count = fn (string $column) => $migrated ? "count(messages.{$column})" : '0';
+        $realOpen = $migrated ? 'messages.human_opened_at' : 'null';
+
         return DB::table('broadcast_recipients')
             ->leftJoin('messages', 'messages.id', '=', 'broadcast_recipients.message_id')
             ->selectRaw('count(*) as recipients')
@@ -65,12 +71,12 @@ class BroadcastOutcomes
             ->selectRaw('count(messages.delivered_at) as delivered')
             ->selectRaw('count(messages.opened_at) as opened')
             // A push open is a tap, so it is always a person's.
-            ->selectRaw("count(case when messages.channel = 'email' then messages.human_opened_at else messages.opened_at end) as real_opened")
+            ->selectRaw("count(case when messages.channel = 'email' then {$realOpen} else messages.opened_at end) as real_opened")
             ->selectRaw('count(messages.clicked_at) as clicked')
             ->selectRaw('count(messages.unsubscribed_at) as unsubscribed')
-            ->selectRaw('count(messages.complained_at) as complained')
+            ->selectRaw($count('complained_at').' as complained')
             ->selectRaw('count(messages.bounced_at) as bounced')
-            ->selectRaw('count(messages.replied_at) as replied');
+            ->selectRaw($count('replied_at').' as replied');
     }
 
     /** The recipient's goal event inside their own window, for an `exists`. */

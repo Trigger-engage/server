@@ -227,16 +227,21 @@ class BroadcastControlTest extends TestCase
         $this->assertSame(1, app(BroadcastBrakes::class)->check());
         $this->assertSame('complaints', $spam->refresh()->brake_reason);
 
-        // This workspace usually gets one click in ten.
-        $regulars = $this->people(30, 'r');
-        $this->history($regulars->all(), 9, [], now()->subDays(20));
-        $this->history($regulars->all(), 2, ['clicked_at' => now()], now()->subDays(20));
+        $regulars = $this->people(1, 'r');
         $this->people(100, 'n');
         $dead = $this->broadcast(['status' => 'sending', 'completed_at' => null, 'started_at' => now()->subHours(3)]);
         $people = $this->segment->people()->where('external_id', 'like', 'n%')->get();
         $people->each(fn ($person) => $this->deliver($dead, $person, [], ['sent_at' => now()->subHours(2)]));
         $dead->recipients()->create(['person_id' => $regulars[0]->id, 'status' => 'queued']);
 
+        // Automations here get a click from everyone. That says nothing about a newsletter.
+        $this->history($this->people(30, 'j')->all(), 10, ['clicked_at' => now()], now()->subDays(20));
+        $this->assertSame(0, app(BroadcastBrakes::class)->check());
+
+        // The worst of three past broadcasts got a click from one in ten.
+        foreach ([10, 12, 30] as $rate) {
+            $this->broadcast(['started_at' => now()->subDays(20), 'completed_at' => now()->subDays(20)])->update(['stats' => ['sent' => 500, 'click_rate' => $rate], 'stats_at' => now(), 'forecast' => []]);
+        }
         $this->assertSame(1, app(BroadcastBrakes::class)->check());
         $this->assertSame('no_clicks', $dead->refresh()->brake_reason);
     }

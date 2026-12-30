@@ -26,8 +26,13 @@ use TriggerEngage\Server\Models\WebhookEvent;
  */
 class ZeptoMailEvents
 {
-    /** @return array{matched: int, unmatched: int} */
-    public function apply(WebhookEvent $event): array
+    /**
+     * $block is false when the receipt has already blocked the person once:
+     * somebody may have unblocked them since, and that has to stand.
+     *
+     * @return array{matched: int, unmatched: int}
+     */
+    public function apply(WebhookEvent $event, bool $block = true): array
     {
         $payload = $event->payload ?? [];
         $names = strtolower(implode(' ', Arr::wrap($payload['event_name'] ?? [])));
@@ -45,7 +50,7 @@ class ZeptoMailEvents
             }
 
             $counts['matched']++;
-            $this->record($message, $kind, $this->happenedAt($entry, $event, $message));
+            $this->record($message, $kind, $this->happenedAt($entry, $event, $message), $block);
         }
 
         return $counts;
@@ -137,8 +142,20 @@ class ZeptoMailEvents
         return $found ? $this->remember($found, $requestId) : null;
     }
 
-    protected function record(Message $message, string $kind, CarbonInterface $at): void
+    protected function record(Message $message, string $kind, CarbonInterface $at, bool $block): void
     {
+        // First, so nothing that goes wrong below can leave somebody who
+        // reported us as spam still getting email. A replayed receipt can be
+        // weeks old, and the person may have a new address by now: only the
+        // one it was about is blocked.
+        if ($block && in_array($kind, ['bounced', 'complaint'], true) && $message->person
+            && strcasecmp(trim((string) $message->person->email), trim((string) $message->to_address)) === 0) {
+            $message->person->suppressions()->updateOrCreate(
+                ['workspace_id' => $message->workspace_id, 'channel' => 'email'],
+                ['reason' => $kind === 'bounced' ? 'bounce' : 'complaint']
+            );
+        }
+
         $updates = match ($kind) {
             'delivered' => in_array($message->status, ['queued', 'sending', 'sent'], true)
                 ? ['status' => 'delivered', 'delivered_at' => $message->delivered_at ?? $at]
@@ -152,18 +169,10 @@ class ZeptoMailEvents
             default => [],
         };
 
+        // complained_at is missing on a host that hasn't migrated yet.
+        $updates = array_intersect_key($updates, $message->getAttributes());
         if ($updates) {
             $message->update($updates);
-        }
-
-        // A replayed receipt can be weeks old, and the person may have a new
-        // address by now: only the one it was about is blocked.
-        if (in_array($kind, ['bounced', 'complaint'], true) && $message->person
-            && strcasecmp(trim((string) $message->person->email), trim((string) $message->to_address)) === 0) {
-            $message->person->suppressions()->updateOrCreate(
-                ['workspace_id' => $message->workspace_id, 'channel' => 'email'],
-                ['reason' => $kind === 'bounced' ? 'bounce' : 'complaint']
-            );
         }
     }
 

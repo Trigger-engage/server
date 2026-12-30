@@ -147,7 +147,8 @@ class BroadcastLeague
 
     /**
      * Mann-Whitney: whether one side's broadcasts really tend to do better,
-     * whatever shape their rates take. 95% confidence.
+     * whatever shape their rates take. 95% confidence, with the half step that
+     * keeps it honest for a handful: three against three can never pass.
      *
      * @param  Collection<int, float>  $a
      * @param  Collection<int, float>  $b
@@ -164,6 +165,6 @@ class BroadcastLeague
         $pairs = $a->count() * $b->count();
         $error = sqrt($pairs * ($a->count() + $b->count() + 1) / 12);
 
-        return abs($wins - $pairs / 2) / $error >= 1.96;
+        return (abs($wins - $pairs / 2) - 0.5) / $error >= 1.96;
     }
 }

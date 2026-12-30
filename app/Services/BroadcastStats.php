@@ -15,8 +15,10 @@ use TriggerEngage\Server\Models\Broadcast;
  */
 class BroadcastStats
 {
-    /** Refreshed per page load at most, so a first visit stays quick. */
-    protected const PER_REQUEST = 15;
+    /** Refreshed per page load at most. engage:tick does the rest, so few are left for a page to do. */
+    protected const PER_REQUEST = 3;
+
+    protected const PER_TICK = 3;
 
     public function __construct(protected BroadcastOutcomes $outcomes, protected BroadcastInsights $insights) {}
 
@@ -32,6 +34,31 @@ class BroadcastStats
             ->sortByDesc('started_at')
             ->take($limit)
             ->each(fn (Broadcast $broadcast) => rescue(fn () => $this->refresh($broadcast)));
+    }
+
+    /** Keep them up to date in the background, uncounted ones first. Called from engage:tick. */
+    public function refreshDue(): void
+    {
+        $stale = Broadcast::query()
+            ->whereIn('status', ['completed', 'sending', 'paused'])
+            ->whereNotNull('started_at')
+            ->latest('started_at')
+            ->limit(200)
+            ->get(['id', 'no_goal', 'started_at', 'stats_at'])
+            ->filter(fn (Broadcast $broadcast) => $this->isStale($broadcast))
+            ->sortBy(fn (Broadcast $broadcast) => $broadcast->stats_at !== null)
+            ->take(self::PER_TICK);
+
+        Broadcast::query()->with('workspace', 'template', 'goalEvent')->findMany($stale->pluck('id'))
+            ->each(function (Broadcast $broadcast): void {
+                try {
+                    $this->refresh($broadcast);
+                } catch (\Throwable $exception) {
+                    // Looked at, or the same one would hold up the rest every minute.
+                    report($exception);
+                    Broadcast::query()->whereKey($broadcast->id)->toBase()->update(['stats_at' => now()]);
+                }
+            });
     }
 
     public function refresh(Broadcast $broadcast): void
