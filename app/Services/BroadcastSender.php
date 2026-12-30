@@ -17,7 +17,7 @@ class BroadcastSender
     /** A recipient whose send was cut off before we heard back from the provider. */
     public const CUT_OFF_ERROR = 'Cut off mid-send, so it may or may not have arrived. A retry could send it twice.';
 
-    public const GOAL_NEEDED = 'What should this broadcast get people to do? Choose a goal, or choose "No goal", then send it.';
+    public const GOAL_NEEDED = 'You haven\'t chosen a goal. Choose one, or choose "No goal", then send it.';
 
     /** Recipient rows written per statement when a send starts. */
     protected const WRITE_CHUNK = 1000;

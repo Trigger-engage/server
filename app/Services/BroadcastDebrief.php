@@ -70,36 +70,43 @@ class BroadcastDebrief
             .($totals['clicked'] > 0 ? " ({$this->rate($totals['click_rate'])})." : '.');
 
         if ($broadcast->channel === 'email' && $totals['real_opened'] !== null) {
-            $lines[] = $this->people($totals['real_opened'])." opened it themselves ({$this->rate($totals['real_open_rate'])}). Mail apps opened it for ".number_format(max(0, $totals['opened'] - $totals['real_opened'])).' more.';
+            $automatic = max(0, $totals['opened'] - $totals['real_opened']);
+            $lines[] = $this->people($totals['real_opened'])." opened it ({$this->rate($totals['real_open_rate'])})."
+                .($automatic > 0 ? ' For another '.number_format($automatic).", the mail app opened it by itself, so we can't tell if the person saw it." : '');
         }
 
         if ($broadcast->hasGoal()) {
             $goal = $this->variants->goal($broadcast);
             $open = $goal['closes_at'] && now()->lt($goal['closes_at']);
-            $lines[] = ($goal['converted'] === 0 ? 'Nobody has done ' : $this->people($goal['converted']).' did ')."{$this->event($goal['event'])} within {$goal['window_days']} days of getting it"
-                .($goal['converted'] > 0 ? " ({$this->rate($goal['conversion_rate'])})" : '').'.'
+            $within = $goal['window_days'] === 1 ? 'a day' : "{$goal['window_days']} days";
+            $lines[] = ($goal['converted'] === 0
+                ? ($open ? "Nobody has {$goal['words']['done']} yet." : "Nobody {$goal['words']['did']} within {$within} of getting it.")
+                : "{$this->people($goal['converted'])} {$goal['words']['did']} within {$within} of getting it ({$this->rate($goal['conversion_rate'])}).")
                 .($open ? ' Still counting until '.now()->parse($goal['closes_at'])->format('j M').'.' : '');
 
             $unfinished = $this->clickedWithoutGoal($broadcast);
             if ($unfinished > 0) {
-                $next[] = $this->people($unfinished)." clicked but didn't do {$this->event($goal['event'])}. Open the report and make them an audience.";
+                $next[] = $this->people($unfinished).' clicked but '.($unfinished === 1 ? "hasn't" : "haven't")." {$goal['words']['done']}. Open the report and save ".($unfinished === 1 ? 'the person' : 'them').' as an audience, so you can message them again.';
             }
         }
 
         $lift = $report['lift']['goal'] ?? null;
         if ($lift && $lift['verdict'] !== 'too_early') {
             $lines[] = match ($lift['verdict']) {
-                'better' => "About {$this->people($lift['extra'])} did it because of this message. The people who didn't get it did it less.",
-                'worse' => "People who didn't get it did it more ({$lift['holdout_rate']}% against {$lift['sent_rate']}%). This message may have put people off.",
-                default => "People who didn't get it did it about as much, so we can't say the message made a difference.",
+                'better' => "About {$this->people($lift['extra'])} {$goal['words']['did']} because of this message.",
+                'worse' => "More of the people who didn't get it {$goal['words']['did']} ({$lift['holdout_rate']}% against {$lift['sent_rate']}%). This message may have discouraged people.",
+                default => "People who didn't get it {$goal['words']['did']} just as much, so we can't say the message made a difference.",
             };
             if ($lift['verdict'] === 'worse') {
                 $next[] = "Don't send this one again before finding out why.";
             }
         }
 
-        foreach (array_slice($report['money'], 0, 3) as $money) {
-            $lines[] = self::money($money['amount'], $money['currency'])." came in as {$this->event($money['event'])} from {$this->people($money['people'])} who got it.";
+        $money = array_slice($report['money'], 0, 3);
+        foreach ($money as $index => $row) {
+            $lines[] = self::money($row['amount'], $row['currency'])." came from {$this->people($row['people'])} who {$row['words']['did']}."
+                // Unless people were left out to compare with, nobody knows how many.
+                .($index === count($money) - 1 ? ' Some of them would have paid without this message.' : '');
         }
 
         $results = $this->variants->results($broadcast);
@@ -109,7 +116,7 @@ class BroadcastDebrief
                 $lines[] = "Version {$leading['key']} won".($leading['subject'] ? ": \"{$leading['subject']}\"." : '.');
             } else {
                 $lines[] = 'The A/B test had no clear winner.';
-                $next[] = 'Test on more people next time, or test two versions that are more different.';
+                $next[] = 'Next time, test with more people, or make the two versions very different from each other.';
             }
         }
 
@@ -124,13 +131,13 @@ class BroadcastDebrief
         }
 
         if (($report['cost']['support_after'] ?? 0) > max(4, 2 * $report['cost']['support_before'])) {
-            $lines[] = "{$this->people($report['cost']['support_after'])} wrote to support in the 2 days after it. In the 2 days before, {$report['cost']['support_before']} of them did.";
-            $next[] = 'Read what they asked support. The message may have confused them.';
+            $lines[] = "{$this->people($report['cost']['support_after'])} wrote to support in the 2 days after it. In the 2 days before, it was {$this->people($report['cost']['support_before'])}.";
+            $next[] = 'Read what people wrote to support. The message may have confused them.';
         }
 
         foreach ($report['forecast'] as $check) {
             if ($check['key'] === 'clicked' && $check['verdict'] !== 'as_expected') {
-                $lines[] = 'We expected '.number_format($check['low']).' to '.number_format($check['high']).' clicks, so this did '.($check['verdict'] === 'above' ? 'better' : 'worse').' than usual.';
+                $lines[] = 'We expected '.number_format($check['low']).' to '.number_format($check['high']).' clicks and got '.number_format($totals['clicked']).', so this did '.($check['verdict'] === 'above' ? 'better' : 'worse').' than usual.';
             }
         }
 
@@ -149,12 +156,6 @@ class BroadcastDebrief
     protected function people(int $count): string
     {
         return $count === 1 ? '1 person' : number_format($count).' people';
-    }
-
-    /** An event's name as words: `appointment_booked` is "appointment booked". */
-    protected function event(string $name): string
-    {
-        return '"'.trim(str_replace(['_', '-', '.'], ' ', $name)).'"';
     }
 
     protected function rate(int|float|null $rate): string

@@ -127,6 +127,7 @@ class BroadcastLift
             ->join('event_occurrences', 'event_occurrences.person_id', '=', 'broadcast_recipients.person_id')
             ->whereIn('event_occurrences.event_id', $events->keys())
             ->whereBetween('event_occurrences.occurred_at', $window)
+            ->whereRaw(Sql::jsonInteger('event_occurrences.payload', 'amount_minor').' > 0')
             ->selectRaw('event_occurrences.event_id as event_id, '.Sql::jsonText('event_occurrences.payload', 'currency').' as currency')
             ->selectRaw('coalesce(sum('.Sql::jsonInteger('event_occurrences.payload', 'amount_minor').'), 0) as amount')
             ->groupBy('event_id', 'currency')

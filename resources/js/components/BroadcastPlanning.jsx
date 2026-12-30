@@ -10,14 +10,14 @@ export function GoalPanel({ events, windows, eventId, windowDays, noGoal, onChan
     const answered = Boolean(eventId) || noGoal;
     return <section className={`${panelClass} ${editable && !answered ? 'border-amber-400/40' : ''}`}>
         <h2 className="text-lg font-semibold">What do you want people to do?</h2>
-        <p className="mt-1 text-sm text-slate-400">Pick the thing that means it worked, like booking a session. The report counts who did it after getting this message.</p>
+        <p className="mt-1 text-sm text-slate-400">Choose one thing, like booking a session. The report will show how many people did it after getting this message.</p>
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
             <label className={labelClass}>Goal<select className={inputClass} disabled={!editable} value={eventId ? String(eventId) : noGoal ? 'none' : ''} onChange={(e) => onChange(e.target.value === 'none' ? { goal: null, none: true } : { goal: e.target.value ? Number(e.target.value) : null, none: false })}>
                 <option value="">Choose a goal</option>
                 <option value="none">No goal, this is just for their information</option>
                 {events.map((event) => <option key={event.id} value={event.id}>{event.name}</option>)}
             </select></label>
-            {eventId && <label className={labelClass}>Count it if they do it within<select className={inputClass} disabled={!editable} value={windowDays ?? 7} onChange={(e) => onWindow(Number(e.target.value))}>{windows.map((days) => <option key={days} value={days}>{count(days, 'day')}</option>)}</select></label>}
+            {eventId && <label className={labelClass}>Count people who do it within<select className={inputClass} disabled={!editable} value={windowDays ?? 7} onChange={(e) => onWindow(Number(e.target.value))}>{windows.map((days) => <option key={days} value={days}>{count(days, 'day')}</option>)}</select></label>}
         </div>
         {editable && !answered && <p className="mt-3 text-xs text-amber-200">You need to choose one before you can send this.</p>}
         {noGoal && !eventId && <p className="mt-3 text-xs text-slate-400">You’ll still see opens and clicks. You won’t be able to tell if it made people do anything.</p>}
@@ -27,14 +27,15 @@ export function GoalPanel({ events, windows, eventId, windowDays, noGoal, onChan
 }
 
 /** Who to leave out and when to send. */
-export function SendingPanel({ data, onChange, errors, hasGoal, timezone, editable }) {
+export function SendingPanel({ data, onChange, errors, goal, timezone, editable }) {
+    const hasGoal = Boolean(goal);
     const holding = data.holdout_percent !== null && data.holdout_percent !== undefined;
     return <section className={panelClass}>
         <h2 className="text-lg font-semibold">Who to leave out, and when to send</h2>
         <div className="mt-5 space-y-5">
             <Choice checked={holding} disabled={!editable || (!hasGoal && !holding)} onChange={(on) => onChange({ holdout_percent: on ? 10 : null })}
                 title="Leave some people out to compare"
-                text={hasGoal ? 'A few people, picked at random, won’t get it. If the people who got it do the goal more than they do, the message worked.' : 'Choose a goal first. That is what we compare them on.'}>
+                text={hasGoal ? `Some people, picked at random, won’t get this message. Afterwards, the report compares them with the people who got it. If more of the people who got it ${goal.words.did}, the message worked.` : 'Choose a goal first. Without one, there is nothing to compare.'}>
                 {holding && <label className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">Leave out <input type="number" min="1" max="50" aria-label="Percent of people to leave out" disabled={!editable} className={smallInput} value={data.holdout_percent} onChange={(e) => onChange({ holdout_percent: e.target.value === '' ? '' : Number(e.target.value) })} />% of the people who could get it</label>}
                 <FieldError message={errors.holdout_percent} />
             </Choice>
@@ -42,8 +43,8 @@ export function SendingPanel({ data, onChange, errors, hasGoal, timezone, editab
                 title="Skip people who are tired of our messages"
                 text="They have had 3 or more messages from us in the last 7 days, or didn’t open any of their last 5." />
             <Choice checked={data.best_hour} disabled={!editable} onChange={(on) => onChange({ best_hour: on })}
-                title="Send to each person at the time they usually open"
-                text="It goes out over the next 24 hours. If we don’t know someone’s time yet, we use the time most people open." />
+                title="Send to each person at the time they usually open our messages"
+                text="It will go out over the next 24 hours. If we don’t know when someone usually opens, we use the time most people do." />
             <div>
                 <label className="text-sm font-medium text-slate-100" htmlFor="deadline">Is there a deadline in this message?</label>
                 <p className="mt-0.5 text-xs leading-5 text-slate-400">For example, the day nominations close. The report will show how many people opened it in time. Leave it empty if there isn’t one.</p>
@@ -92,7 +93,7 @@ function Forecast({ forecast, channel, dirty }) {
         <p className="mt-1 text-sm text-slate-400">{forecastBasis(forecast)}{dirty && ' Save your changes to update these numbers.'}</p>
         <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-4">
             <Guess label="Will get it" value={forecast.reach.toLocaleString()} hint={leftOut(forecast)} />
-            {expected.opened && <Guess label={channel === 'push' ? 'Will tap' : 'Will open'} value={range(expected.opened)} hint={channel === 'email' ? 'Counts opens by mail apps too' : null} />}
+            {expected.opened && <Guess label={channel === 'push' ? 'Will tap' : 'Will open'} value={range(expected.opened)} hint={channel === 'email' ? 'Includes emails that mail apps open by themselves' : null} />}
             {channel !== 'push' && expected.clicked && <Guess label="Will click" value={range(expected.clicked)} />}
             {expected.unsubscribed && <Guess label="Will unsubscribe" value={range(expected.unsubscribed)} />}
         </div>
@@ -102,14 +103,14 @@ function Forecast({ forecast, channel, dirty }) {
 }
 
 function leftOut({ resting, holdout }) {
-    const parts = [holdout > 0 && `${holdout.toLocaleString()} left out to compare`, resting > 0 && `${resting.toLocaleString()} skipped to rest`].filter(Boolean);
+    const parts = [holdout > 0 && `${holdout.toLocaleString()} left out to compare`, resting > 0 && `${resting.toLocaleString()} skipped because they may be tired of our messages`].filter(Boolean);
     return parts.length ? parts.join(', ') : null;
 }
 
 function fatigueText({ people, crowded, ignoring, tired }) {
     const why = [
-        crowded > 0 && `${crowded.toLocaleString()} had 3 or more messages from us this week`,
-        ignoring > 0 && `${ignoring.toLocaleString()} didn’t open any of their last 5`,
+        crowded > 0 && `${crowded.toLocaleString()} of them got 3 or more messages from us in the last 7 days`,
+        ignoring > 0 && `${ignoring.toLocaleString()} didn’t open any of the last 5 we sent them`,
     ].filter(Boolean).join(', and ');
     return `${tired.toLocaleString()} of these ${peopleText(people)} may be tired of hearing from us. ${why}. You can skip them below.`;
 }

@@ -6,6 +6,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Event;
+use TriggerEngage\Server\Support\EventWords;
 use TriggerEngage\Server\Support\Sql;
 
 /**
@@ -60,7 +61,7 @@ class BroadcastInsights
      * per event and currency. The rows are not added together: money put in a
      * wallet and then spent on a session is one payment seen twice.
      *
-     * @return array<int, array{event: string, currency: string, amount: int, people: int, times: int}>
+     * @return array<int, array{event: string, words: array<string, string>, currency: string, amount: int, people: int, times: int}>
      */
     public function money(Broadcast $broadcast): array
     {
@@ -71,12 +72,14 @@ class BroadcastInsights
 
         return $this->since($broadcast, 'broadcast_recipients.sent_at', ($broadcast->goal_window_days ?: 7) * 24)
             ->whereIn('event_occurrences.event_id', $events->keys())
+            // The same event can come without money, like a free session.
+            ->whereRaw(Sql::jsonInteger('event_occurrences.payload', 'amount_minor').' > 0')
             ->selectRaw('event_occurrences.event_id as event_id, '.Sql::jsonText('event_occurrences.payload', 'currency').' as currency')
             ->selectRaw('coalesce(sum('.Sql::jsonInteger('event_occurrences.payload', 'amount_minor').'), 0) as amount')
             ->selectRaw('count(distinct broadcast_recipients.person_id) as people, count(*) as times')
             ->groupBy('event_id', 'currency')
             ->get()
-            ->map(fn ($row) => ['event' => $events[$row->event_id], 'currency' => $row->currency ?: 'NGN', 'amount' => (int) $row->amount, 'people' => (int) $row->people, 'times' => (int) $row->times])
+            ->map(fn ($row) => ['event' => $events[$row->event_id], 'words' => EventWords::for($events[$row->event_id]), 'currency' => $row->currency ?: 'NGN', 'amount' => (int) $row->amount, 'people' => (int) $row->people, 'times' => (int) $row->times])
             ->sortByDesc('amount')->values()->all();
     }
 
@@ -119,7 +122,7 @@ class BroadcastInsights
         return [
             'people' => $clicked,
             'hours' => self::AFTER_CLICK_HOURS,
-            'events' => $rows->map(fn ($row) => ['event' => $row->name, 'people' => (int) $row->people, 'rate' => round($row->people / $clicked * 100, 1)])->all(),
+            'events' => $rows->map(fn ($row) => ['event' => $row->name, 'words' => EventWords::for($row->name), 'people' => (int) $row->people, 'rate' => round($row->people / $clicked * 100, 1)])->all(),
         ];
     }
 

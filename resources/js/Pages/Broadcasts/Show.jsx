@@ -16,7 +16,7 @@ const KNOWN_REASONS = {
     },
     'Person is suppressed for this channel.': 'Unsubscribed or suppressed',
     'Person unsubscribed from this topic.': 'Opted out of this topic',
-    'Left out to give them a rest from messages.': 'Left out to give them a rest. They get a lot from us or ignored the last few',
+    'Skipped because they may be tired of our messages.': 'Skipped because they may be tired of our messages',
 };
 
 function reasonLabel(error, channel) {
@@ -30,7 +30,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
     // Email is held while its links would not open for the reader; the note at the top of the page says why.
     const onHold = Boolean(emailHold) && broadcast.channel === 'email';
     const paused = broadcast.status === 'paused';
-    const braked = paused && broadcast.brake_reason && !broadcast.brakes_off ? brakeText(broadcast.brake_reason) : null;
+    const braked = paused && broadcast.brake_reason && !broadcast.brakes_off ? brakeText(broadcast.brake_reason, goal) : null;
     const [changing, setChanging] = useState(false);
     const segments = [
         { key: 'sent', value: counts.sent, bar: 'bg-emerald-400/80' },
@@ -93,7 +93,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                 <div>
                     <p className="text-sm font-medium text-amber-100">{braked ? braked[0] : 'This broadcast is paused'}</p>
                     {braked && <p className="mt-1 text-sm leading-6 text-slate-200">{braked[1]}</p>}
-                    <p className="mt-1 text-xs leading-5 text-slate-300">{pausedText({ queued: counts.queued, held: counts.held })}{braked && ' If you unpause it, we won’t stop it again.'}</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-300">{pausedText({ queued: counts.queued, held: counts.held })}{braked && ' After that, we won’t pause it by itself again, even if the problem is still there.'}</p>
                 </div>
                 <button type="button" onClick={unpause} disabled={changing} className={`${buttonClass} shrink-0`}>Unpause</button>
             </div>}
@@ -117,7 +117,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                     </div>
                     {counts.holdout > 0 && <p className="mt-4 text-xs text-slate-400">We left out {counts.holdout.toLocaleString()} {counts.holdout === 1 ? 'person' : 'people'} on purpose, chosen at random, to compare with the people who got it.</p>}
                     {goal && <p className="mt-5 border-t border-white/[0.07] pt-4 text-sm text-slate-300">
-                        <span className="font-semibold text-emerald-300">{goal.converted}</span> of {goal.sent} {goal.sent === 1 ? 'person' : 'people'}{goal.conversion_rate !== null && ` (${goal.conversion_rate}%)`} did <span className="font-mono text-xs">{goal.event}</span> within {goal.window_days} {goal.window_days === 1 ? 'day' : 'days'}.
+                        <span className="font-semibold text-emerald-300">{goal.converted}</span> of {goal.sent} {goal.sent === 1 ? 'person' : 'people'}{goal.conversion_rate !== null && ` (${goal.conversion_rate}%)`} {goal.words.did} within {goal.window_days} {goal.window_days === 1 ? 'day' : 'days'}.
                         <span className="ml-1 text-xs text-slate-500">{goalClosing(goal)}</span>
                     </p>}
                 </>}
@@ -241,7 +241,7 @@ function AbResults({ abTest, broadcast, error, onPause, pausing }) {
         <h2 className="font-semibold">A/B results</h2>
         <p className="mt-1 text-sm leading-6 text-slate-300">{verdictText(abTest)}</p>
         <p className="mt-1 text-xs leading-5 text-slate-400">
-            {withGoal && <>Goal: <span className="font-mono">{abTest.goal.event}</span> within {abTest.goal.window_days} {abTest.goal.window_days === 1 ? 'day' : 'days'} of the send. {goalClosing(abTest.goal)} </>}
+            {withGoal && <>Goal: {abTest.goal.words.title.toLowerCase()} within {abTest.goal.window_days} {abTest.goal.window_days === 1 ? 'day' : 'days'} of the send. {goalClosing(abTest.goal)} </>}
             {group && `These numbers are from the ${group.percent}% test group. `}
             {broadcast.channel === 'push'
                 ? 'An open is a tap on the push, reported by your app, so opens keep coming in as people get to their phones. '

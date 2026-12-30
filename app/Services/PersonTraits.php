@@ -61,12 +61,17 @@ class PersonTraits
     /**
      * A property's value as a group name: through `buckets` (for a number: the
      * first one whose `max` it doesn't pass), through `values` (a name per
-     * value), or as it is.
+     * value), or as it is. Someone without the property is "Not known": a
+     * newsletter reader with no order count hasn't placed zero orders.
      *
      * @param  array<string, mixed>  $group
      */
     protected function place(array $group, mixed $value): string
     {
+        if ($value === null || $value === '') {
+            return 'Not known';
+        }
+
         if (isset($group['buckets'])) {
             foreach ($group['buckets'] as $bucket) {
                 if (! array_key_exists('max', $bucket) || (float) $value <= (float) $bucket['max']) {

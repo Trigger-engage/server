@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastVariant;
+use TriggerEngage\Server\Support\EventWords;
 
 /**
  * A/B tests on broadcasts: storing the versions, splitting the audience
@@ -317,6 +318,7 @@ class BroadcastVariants
 
         return [
             'event' => $broadcast->goalEvent?->name,
+            'words' => EventWords::for($broadcast->goalEvent?->name),
             'window_days' => $days,
             'closes_at' => ($lastSent ? Carbon::parse($lastSent) : $broadcast->started_at?->copy())?->addDays($days)->toIso8601String(),
         ];

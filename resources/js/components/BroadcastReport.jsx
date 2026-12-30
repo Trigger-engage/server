@@ -36,9 +36,9 @@ export default function BroadcastReport({ broadcast, insights, goal }) {
             <AfterClick after={insights.after_click} />
         </div>
         <Timing timing={insights.timing} broadcast={broadcast} />
-        <Groups groups={insights.groups} hasGoal={Boolean(goal)} broadcast={broadcast} />
+        <Groups groups={insights.groups} goal={goal} broadcast={broadcast} />
         <Cost cost={insights.cost} totals={insights.totals} />
-        <NextAudiences broadcast={broadcast} totals={insights.totals} hasGoal={Boolean(goal)} />
+        <NextAudiences broadcast={broadcast} totals={insights.totals} goal={goal} />
     </>;
 }
 
@@ -51,14 +51,14 @@ function Totals({ broadcast, insights, goal }) {
 
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">What people did</h2>
-        <p className="mt-1 text-xs text-slate-400">Everyone who got it, in every version. Percentages are of messages sent.</p>
+        <p className="mt-1 text-xs text-slate-400">Everyone we sent it to, whichever version they got. The percentages are out of all the messages we sent.</p>
         <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 xl:grid-cols-5">
             {email && <Tile label="Delivered" value={totals.delivered} rate={totals.delivery_rate} hint={totals.delivered === 0 && totals.sent > 0 ? 'No delivery reports yet' : null} />}
             {email && totals.real_opened !== null
-                ? <Tile label="Opened it themselves" value={totals.real_opened} rate={totals.real_open_rate} hint={automatic > 0 ? `Mail apps opened ${automatic.toLocaleString()} more on their own` : null} />
-                : <Tile label={push ? 'Tapped' : 'Opened'} value={totals.opened} rate={totals.open_rate} hint={email ? 'Includes opens by mail apps' : null} />}
+                ? <Tile label="People who opened it" value={totals.real_opened} rate={totals.real_open_rate} hint={automatic > 0 ? `Another ${automatic.toLocaleString()} were opened by the mail app, not the person` : null} />
+                : <Tile label={push ? 'Tapped' : 'Opened'} value={totals.opened} rate={totals.open_rate} hint={email ? 'Includes emails that mail apps open by themselves' : null} />}
             {!push && <Tile label="Clicked" value={totals.clicked} rate={totals.click_rate} hint={expectedText(expected.clicked)} tone={expected.clicked?.verdict} />}
-            {goal && <Tile label="Did the goal" value={totals.converted} rate={totals.conversion_rate} hint={goal.event} mono />}
+            {goal && <Tile label={goal.words.title} value={totals.converted} rate={totals.conversion_rate} hint={`Within ${count(goal.window_days, 'day')} of getting it`} />}
             {email && <Tile label="Replied" value={totals.replied} rate={totals.replied > 0 ? totals.reply_rate : null} />}
         </div>
     </section>;
@@ -70,16 +70,16 @@ function expectedText(row) {
     return `${{ below: 'Lower than usual', above: 'Better than usual', as_expected: 'As expected' }[row.verdict]}. We expected ${range}`;
 }
 
-function Tile({ label, value, rate, hint, tone, mono = false }) {
+function Tile({ label, value, rate, hint, tone }) {
     return <div>
         <div className="text-xs text-slate-400">{label}</div>
         <div className="mt-1 text-2xl font-semibold text-slate-100">{(value ?? 0).toLocaleString()}{percent(rate) && <span className="ml-2 text-sm font-normal text-slate-400">{percent(rate)}</span>}</div>
-        {hint && <div className={`mt-1 text-xs ${tone === 'below' ? 'text-amber-200' : tone === 'above' ? 'text-emerald-300' : 'text-slate-400'} ${mono ? 'break-all font-mono' : ''}`}>{hint}</div>}
+        {hint && <div className={`mt-1 text-xs ${tone === 'below' ? 'text-amber-200' : tone === 'above' ? 'text-emerald-300' : 'text-slate-400'}`}>{hint}</div>}
     </div>;
 }
 
 function Difference({ lift, goal }) {
-    const text = liftText(lift);
+    const text = liftText(lift, goal?.words);
     if (!text) return null;
     const tone = { better: 'border-emerald-400/30 bg-emerald-400/5', worse: 'border-rose-400/30 bg-rose-400/5' }[lift.goal.verdict] ?? 'border-white/10 bg-white/[0.03]';
     const top = Math.max(lift.goal.sent_rate ?? 0, lift.goal.holdout_rate ?? 0) || 1;
@@ -88,10 +88,10 @@ function Difference({ lift, goal }) {
         <h2 className="font-semibold">{text.title}</h2>
         <p className="mt-1 text-sm leading-6 text-slate-300">{text.body}</p>
         <div className="mt-4 max-w-xl space-y-3">
-            <Bar label={`Got it (${lift.people.sent.toLocaleString()})`} value={`${lift.goal.sent_rate ?? 0}% did it`} share={(lift.goal.sent_rate ?? 0) / top} />
-            <Bar label={`Left out (${lift.people.holdout.toLocaleString()})`} value={`${lift.goal.holdout_rate ?? 0}% did it`} share={(lift.goal.holdout_rate ?? 0) / top} muted />
+            <Bar label={`Got it (${lift.people.sent.toLocaleString()})`} value={`${lift.goal.sent_rate ?? 0}% ${goal?.words.did ?? 'did it'}`} share={(lift.goal.sent_rate ?? 0) / top} />
+            <Bar label={`Left out (${lift.people.holdout.toLocaleString()})`} value={`${lift.goal.holdout_rate ?? 0}% ${goal?.words.did ?? 'did it'}`} share={(lift.goal.holdout_rate ?? 0) / top} muted />
         </div>
-        <p className="mt-4 text-xs text-slate-400">Goal: <span className="font-mono">{goal?.event}</span>. {lift.still_counting ? 'Still counting' : 'Counted'} until {new Date(lift.counting_until).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}.</p>
+        <p className="mt-4 text-xs text-slate-400">{lift.still_counting ? 'Still counting' : 'Counted'} until {new Date(lift.counting_until).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}.</p>
     </section>;
 }
 
@@ -109,19 +109,19 @@ function Money({ rows, days, lift }) {
     if (!rows?.length) return null;
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">Money that came in</h2>
-        <p className="mt-1 text-sm leading-6 text-slate-400">What people paid within {count(days, 'day')} of getting this message. Some of them would have paid anyway{lift ? '' : ', and only leaving some people out next time can show how many'}.</p>
+        <p className="mt-1 text-sm leading-6 text-slate-400">What people paid within {count(days, 'day')} of getting this message. Some of them would have paid anyway.{!lift && ' To know how many, leave some people out next time.'}</p>
         <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {rows.map((row) => {
                 const compared = lift?.money?.find((entry) => entry.event === row.event && entry.currency === row.currency);
                 return <div key={`${row.event}-${row.currency}`} className="rounded-lg border border-white/10 bg-slate-950/40 p-4">
                     <div className="text-2xl font-semibold text-slate-100">{money(row.amount, row.currency)}</div>
-                    <div className="mt-1 break-all font-mono text-xs text-slate-400">{row.event}</div>
+                    <div className="mt-1 break-words text-sm text-slate-300">{row.words.title}</div>
                     <div className="mt-2 text-xs text-slate-400">{count(row.times, 'payment')} from {peopleText(row.people)}</div>
-                    {compared && <div className="mt-2 border-t border-white/10 pt-2 text-xs leading-5 text-slate-300">{average(compared.sent_each, row.currency)} for each person who got it, {average(compared.holdout_each, row.currency)} for each person left out</div>}
+                    {compared && <div className="mt-2 border-t border-white/10 pt-2 text-xs leading-5 text-slate-300">On average, people who got it paid {average(compared.sent_each, row.currency)} each. People left out paid {average(compared.holdout_each, row.currency)} each.</div>}
                 </div>;
             })}
         </div>
-        {rows.length > 1 && <p className="mt-3 text-xs text-slate-400">Don’t add these up. Money put in a wallet and then spent on a session shows in both.</p>}
+        {rows.length > 1 && <p className="mt-3 text-xs text-slate-400">Don’t add these amounts together. If someone put money in their wallet and paid for a session with it, the same money is in both.</p>}
     </section>;
 }
 
@@ -149,10 +149,10 @@ function AfterClick({ after }) {
     return <section className={panelClass}>
         <h2 className="font-semibold">What they did after clicking</h2>
         {after.events.length === 0
-            ? <p className="mt-3 text-sm leading-6 text-slate-400">{after.people === 0 ? 'Nobody has clicked yet.' : `${peopleText(after.people)} clicked, but we didn’t see them do anything in the next ${after.hours} hours. If they finish on a page that doesn’t report to Trigger Engage, we can’t see it here.`}</p>
+            ? <p className="mt-3 text-sm leading-6 text-slate-400">{after.people === 0 ? 'Nobody has clicked yet.' : `${peopleText(after.people)} clicked, but we didn’t see them do anything in the next ${after.hours} hours. They may have done it on a page that is not connected to Trigger Engage. If so, it won’t show here.`}</p>
             : <>
                 <p className="mt-1 text-xs text-slate-400">In the {after.hours} hours after they clicked. {peopleText(after.people)} clicked.</p>
-                <div className="mt-4 space-y-4">{after.events.map((event) => <Bar key={event.event} label={<span className="font-mono">{event.event}</span>} value={`${peopleText(event.people)} · ${event.rate}%`} share={event.people / top} />)}</div>
+                <div className="mt-4 space-y-4">{after.events.map((event) => <Bar key={event.event} label={event.words.title} value={`${peopleText(event.people)} · ${event.rate}%`} share={event.people / top} />)}</div>
             </>}
     </section>;
 }
@@ -163,7 +163,7 @@ function Timing({ timing, broadcast }) {
     const deadline = timing.deadline;
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">When people {verb}</h2>
-        <p className="mt-1 text-sm text-slate-400">Half of them {verb} it within {howLong(timing.median_seconds)}.</p>
+        <p className="mt-1 text-sm text-slate-400">Half of the people who {verb} it did so within {howLong(timing.median_seconds)}.</p>
         {deadline && <p className={`mt-3 rounded-lg border p-3 text-sm leading-6 ${deadline.late > 0 ? 'border-amber-400/30 bg-amber-400/5 text-amber-100' : 'border-white/10 bg-white/[0.03] text-slate-300'}`}>
             {deadline.passed
                 ? `${peopleText(deadline.opened)}${deadline.opened_rate !== null ? ` (${deadline.opened_rate}%)` : ''} ${verb} it before the deadline, and ${deadline.clicked.toLocaleString()} clicked in time.`
@@ -193,7 +193,7 @@ function HourBars({ hours, verb }) {
     </figure>;
 }
 
-function Groups({ groups, hasGoal, broadcast }) {
+function Groups({ groups, goal, broadcast }) {
     const [chosen, setChosen] = useState(0);
     if (!groups?.length) return null;
     const group = groups[Math.min(chosen, groups.length - 1)];
@@ -204,15 +204,15 @@ function Groups({ groups, hasGoal, broadcast }) {
             <h2 className="font-semibold">Who it worked for</h2>
             <div className="flex flex-wrap gap-2">{groups.map((entry, index) => <button key={entry.key} type="button" aria-pressed={entry === group} onClick={() => setChosen(index)} className={`rounded-full px-3 py-1 text-xs ${entry === group ? 'bg-emerald-400 text-slate-950' : 'bg-white/5 text-slate-400 hover:bg-white/10'}`}>{entry.label}</button>)}</div>
         </div>
-        <p className="mt-1 text-xs text-slate-400">People are grouped by who they were on the day it went out.</p>
+        <p className="mt-1 text-xs text-slate-400">Each person stays in the group they were in on the day we sent it, even if that has changed since.</p>
         <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[34rem] text-left text-sm">
-            <thead><tr className="text-xs text-slate-400"><th className="pb-3 pr-4 font-medium">{group.label}</th><th className="pb-3 pr-4 text-right font-medium">Sent</th><th className="pb-3 pr-4 text-right font-medium">{push ? 'Tapped' : 'Opened'}</th>{!push && <th className="pb-3 pr-4 text-right font-medium">Clicked</th>}{hasGoal && <th className="pb-3 pr-4 text-right font-medium">Did the goal</th>}<th className="pb-3 text-right font-medium">Unsubscribed</th></tr></thead>
+            <thead><tr className="text-xs text-slate-400"><th className="pb-3 pr-4 font-medium">{group.label}</th><th className="pb-3 pr-4 text-right font-medium">Sent</th><th className="pb-3 pr-4 text-right font-medium">{push ? 'Tapped' : 'Opened'}</th>{!push && <th className="pb-3 pr-4 text-right font-medium">Clicked</th>}{goal && <th className="pb-3 pr-4 text-right font-medium">{goal.words.title}</th>}<th className="pb-3 text-right font-medium">Unsubscribed</th></tr></thead>
             <tbody className="divide-y divide-white/[0.07]">{group.rows.map((row) => <tr key={row.name}>
                 <td className="py-3 pr-4 text-slate-200">{row.name}{row.sent < 50 && <span className="ml-2 text-xs text-slate-500">too few to judge</span>}</td>
                 <Cell value={row.sent} />
                 <Cell value={row.real_opened ?? row.opened} rate={opened(row)} />
                 {!push && <Cell value={row.clicked} rate={row.click_rate} />}
-                {hasGoal && <Cell value={row.converted} rate={row.conversion_rate} />}
+                {goal && <Cell value={row.converted} rate={row.conversion_rate} />}
                 <Cell value={row.unsubscribed} rate={row.unsubscribe_rate} last />
             </tr>)}</tbody>
         </table></div>
@@ -226,30 +226,29 @@ function Cell({ value, rate, last = false }) {
 function Cost({ cost, totals }) {
     const support = cost.support_after;
     return <section className={`${panelClass} mt-6`}>
-        <h2 className="font-semibold">What it cost us</h2>
-        <p className="mt-1 text-xs text-slate-400">People we may have lost or bothered.</p>
+        <h2 className="font-semibold">People we may have lost or disturbed</h2>
         <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4">
             <Tile label="Unsubscribed" value={cost.unsubscribed} rate={cost.unsubscribed > 0 ? totals.unsubscribe_rate : null} />
-            <Tile label="Marked as spam" value={cost.complained} rate={cost.complained > 0 ? totals.complaint_rate : null} hint="Gmail blocks senders at 0.3%" />
-            <Tile label="Bounced" value={cost.bounced} rate={cost.bounced > 0 ? totals.bounce_rate : null} hint="Keep this under 2%" />
-            {support !== null && <Tile label="Wrote to support" value={support} hint={`In the ${cost.support_hours} hours after. ${cost.support_before.toLocaleString()} did in the ${cost.support_hours} hours before`} />}
+            <Tile label="Marked as spam" value={cost.complained} rate={cost.complained > 0 ? totals.complaint_rate : null} hint="Gmail can start blocking us if this gets to 0.3%" />
+            <Tile label="Bounced" value={cost.bounced} rate={cost.bounced > 0 ? totals.bounce_rate : null} hint="Keep it under 2%" />
+            {support !== null && <Tile label="Wrote to support" value={support} hint={`In the ${cost.support_hours} hours after we sent it. In the ${cost.support_hours} hours before, it was ${cost.support_before.toLocaleString()}`} />}
         </div>
     </section>;
 }
 
-function NextAudiences({ broadcast, totals, hasGoal }) {
+function NextAudiences({ broadcast, totals, goal }) {
     const opened = totals.real_opened ?? totals.opened;
     const choices = [
-        hasGoal && totals.clicked > 0 && ['clicked_no_goal', 'Clicked but didn’t do the goal'],
+        goal && totals.clicked > 0 && ['clicked_no_goal', `Clicked but haven’t ${goal.words.done}`],
         broadcast.channel !== 'push' && opened > totals.clicked && ['opened_not_clicked', 'Opened but didn’t click'],
         opened < totals.sent && ['not_opened', broadcast.channel === 'push' ? 'Didn’t tap' : 'Didn’t open'],
-        hasGoal && totals.converted > 0 && ['goal', 'Did the goal'],
+        goal && totals.converted > 0 && ['goal', goal.words.title],
         totals.replied > 0 && ['replied', 'Replied'],
     ].filter(Boolean);
     if (choices.length === 0) return null;
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">Who do you want to message next?</h2>
-        <p className="mt-1 text-sm text-slate-400">Save any of these people as an audience. It updates itself, so someone who does the goal later drops out of it.</p>
+        <p className="mt-1 text-sm text-slate-400">Save any of these groups as an audience. The list keeps updating itself.</p>
         <div className="mt-4 flex flex-wrap gap-3">{choices.map(([result, label]) => <AudienceButton key={result} broadcast={broadcast} result={result} className={secondaryButtonClass}>{label}</AudienceButton>)}</div>
     </section>;
 }
@@ -260,7 +259,7 @@ export function Debrief({ debrief, writtenAt }) {
         <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="font-semibold">How it went</h2><span className="text-xs text-slate-400">Written {new Date(writtenAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, two days after it finished</span></div>
         <p className="mt-3 text-base text-slate-100">{debrief.headline}</p>
         {debrief.lines.length > 0 && <ul className="mt-3 space-y-1.5 text-sm leading-6 text-slate-300">{debrief.lines.map((line) => <li key={line}>{line}</li>)}</ul>}
-        {debrief.next.length > 0 && <div className="mt-4 border-t border-white/10 pt-4"><h3 className="text-sm font-medium text-emerald-200">Next time</h3><ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-6 text-slate-300">{debrief.next.map((line) => <li key={line}>{line}</li>)}</ul></div>}
+        {debrief.next.length > 0 && <div className="mt-4 border-t border-white/10 pt-4"><h3 className="text-sm font-medium text-emerald-200">What to do now</h3><ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-6 text-slate-300">{debrief.next.map((line) => <li key={line}>{line}</li>)}</ul></div>}
     </section>;
 }
 

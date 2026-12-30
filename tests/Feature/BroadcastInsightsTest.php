@@ -209,6 +209,9 @@ class BroadcastInsightsTest extends TestCase
         $this->did($funded, $ada, $sent->copy()->addHours(9), ['amount_minor' => 250000, 'currency' => 'NGN']);
         $this->did($funded, $tobi, $sent->copy()->addDays(2), ['amount_minor' => 4000, 'currency' => 'USD']);
         $this->did($funded, $chi, $sent->copy()->subHour(), ['amount_minor' => 9900000, 'currency' => 'NGN']);
+        // The same event with nothing paid is not a payment.
+        $this->did($funded, $chi, $sent->copy()->addHour(), ['free' => true]);
+        config(['trigger-engage-server.insights.event_words' => ['wallet_funded' => 'added money to their wallet']]);
         $support = $this->event('support_conversation_opened');
         $this->did($support, $ada, $sent->copy()->addHours(5));
         $this->did($support, $chi, $sent->copy()->subHours(5));
@@ -216,9 +219,10 @@ class BroadcastInsightsTest extends TestCase
 
         $insights = $this->insights($broadcast);
 
+        $words = ['did' => 'added money to their wallet', 'done' => 'added money to their wallet', 'title' => 'Added money to their wallet'];
         $this->assertSame([
-            ['event' => 'wallet_funded', 'currency' => 'NGN', 'amount' => 1500000, 'people' => 1, 'times' => 2],
-            ['event' => 'wallet_funded', 'currency' => 'USD', 'amount' => 4000, 'people' => 1, 'times' => 1],
+            ['event' => 'wallet_funded', 'words' => $words, 'currency' => 'NGN', 'amount' => 1500000, 'people' => 1, 'times' => 2],
+            ['event' => 'wallet_funded', 'words' => $words, 'currency' => 'USD', 'amount' => 4000, 'people' => 1, 'times' => 1],
         ], $insights['money']);
         $this->assertSame([1, 1], [$insights['cost']['support_after'], $insights['cost']['support_before']]);
         $this->assertSame(2, $insights['after_click']['people']);
@@ -263,7 +267,9 @@ class BroadcastInsightsTest extends TestCase
             ['key' => 'prime', 'label' => 'Prime', 'attribute' => 'is_prime', 'values' => ['1' => 'Prime'], 'otherwise' => 'Not on Prime'],
         ]]);
         Mail::fake();
-        [$new] = $this->people(1, 'new', ['sessions_done' => 0]);
+        [$new] = $this->people(1, 'new', ['sessions_done' => 0, 'is_prime' => false]);
+        // On our list for something else, so neither of these is known.
+        $this->people(1, 'reader');
         [$regular] = $this->people(1, 'reg', ['sessions_done' => 9, 'is_prime' => true]);
         $regular->update(['email' => 'reg1@gmail.com']);
         $broadcast = $this->broadcast(['status' => 'draft', 'started_at' => null, 'completed_at' => null, 'forecast' => null]);
@@ -273,8 +279,8 @@ class BroadcastInsightsTest extends TestCase
 
         $groups = collect($this->insights($broadcast)['groups'])->keyBy('key');
 
-        $this->assertSame(['5 or more' => 1, 'None yet' => 0], collect($groups['sessions']['rows'])->pluck('clicked', 'name')->sortKeys()->all());
-        $this->assertSame(['Not on Prime', 'Prime'], collect($groups['prime']['rows'])->pluck('name')->sort()->values()->all());
+        $this->assertSame(['5 or more' => 1, 'None yet' => 0, 'Not known' => 0], collect($groups['sessions']['rows'])->pluck('clicked', 'name')->sortKeys()->all());
+        $this->assertSame(['Not known', 'Not on Prime', 'Prime'], collect($groups['prime']['rows'])->pluck('name')->sort()->values()->all());
         $this->assertSame(['Gmail', 'Other'], collect($groups['mailbox']['rows'])->pluck('name')->sort()->values()->all());
         $this->assertSame(['Yahoo', 'Other'], [PersonTraits::mailbox('a@yahoo.co.uk'), PersonTraits::mailbox('nonsense')]);
     }

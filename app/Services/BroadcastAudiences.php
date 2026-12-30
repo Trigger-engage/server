@@ -13,6 +13,7 @@ use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\Person;
 use TriggerEngage\Server\Models\Segment;
+use TriggerEngage\Server\Support\EventWords;
 
 /**
  * The people behind each number on a broadcast's report, as an audience: the
@@ -31,8 +32,8 @@ class BroadcastAudiences
         'clicked' => 'Clicked',
         'opened_not_clicked' => "Opened but didn't click",
         self::CLICKED_NO_GOAL => "Clicked but didn't finish",
-        'goal' => 'Did the goal of',
-        'no_goal' => "Didn't do the goal of",
+        'goal' => 'Reached the goal of',
+        'no_goal' => "Didn't reach the goal of",
         'replied' => 'Replied to',
         'failed' => 'Never got',
         'holdout' => 'Left out of',
@@ -57,7 +58,7 @@ class BroadcastAudiences
     public function save(Broadcast $broadcast, string $result, ?string $link = null, ?string $name = null): Segment
     {
         $rules = $this->validator->validate($this->rule($broadcast, $result, $link), $broadcast->workspace_id);
-        $name = $this->freeName($broadcast, $name ?: self::RESULTS[$result].' "'.$broadcast->name.'"');
+        $name = $this->freeName($broadcast, $name ?: ($result === 'goal' ? EventWords::title($broadcast->goalEvent?->name).' after' : self::RESULTS[$result]).' "'.$broadcast->name.'"');
 
         $segment = Segment::query()->create([
             'workspace_id' => $broadcast->workspace_id,

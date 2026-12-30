@@ -126,6 +126,8 @@ return [
     //   ['key' => 'orders', 'label' => 'Orders', 'attribute' => 'order_count', 'buckets' => [
     //       ['max' => 0, 'label' => 'None yet'], ['max' => 3, 'label' => '1 to 3'], ['label' => 'More than 3'],
     //   ]],
+    // `event_words` says an event the way people do, in the past tense, for
+    // reports and debriefs: ['order_placed' => 'placed an order'].
     // `support_event` is the event your app sends when someone contacts
     // support; reports count them after each send. `quiet_events` are left out
     // of "what people did after clicking". `brakes` stop a broadcast by itself:
@@ -133,6 +135,7 @@ return [
     // gone out before either counts.
     'insights' => [
         'groups' => [],
+        'event_words' => [],
         'support_event' => env('TRIGGER_ENGAGE_SUPPORT_EVENT', 'support_conversation_opened'),
         'quiet_events' => ['segment_entered', 'segment_left'],
         'brakes' => [

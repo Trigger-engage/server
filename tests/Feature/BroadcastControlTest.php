@@ -20,6 +20,7 @@ use TriggerEngage\Server\Services\AudienceFatigue;
 use TriggerEngage\Server\Services\BestHours;
 use TriggerEngage\Server\Services\BroadcastAudiences;
 use TriggerEngage\Server\Services\BroadcastBrakes;
+use TriggerEngage\Server\Services\BroadcastDebrief;
 use TriggerEngage\Server\Services\BroadcastForecast;
 use TriggerEngage\Server\Services\BroadcastLeague;
 use TriggerEngage\Server\Services\BroadcastSender;
@@ -377,19 +378,23 @@ class BroadcastControlTest extends TestCase
         $this->artisan('engage:tick')->assertSuccessful();
         $this->assertNull($broadcast->refresh()->debrief);
 
+        config(['trigger-engage-server.insights.event_words' => ['session_booked' => 'booked a session']]);
         $this->travel(2)->hours();
         $this->artisan('engage:tick')->assertSuccessful();
         $this->artisan('engage:tick')->assertSuccessful();
         $debrief = $broadcast->refresh()->debrief;
         $this->assertSame('10 people got it and 4 clicked (40%).', $debrief['headline']);
-        $this->assertStringContainsString('1 person did "session booked"', implode(' ', $debrief['lines']));
-        $this->assertStringContainsString('3 people clicked but', implode(' ', $debrief['next']));
+        $this->assertStringContainsString('1 person booked a session within 7 days of getting it (10%).', implode(' ', $debrief['lines']));
+        $this->assertStringContainsString("3 people clicked but haven't booked a session.", implode(' ', $debrief['next']));
         Bus::assertDispatchedTimes(BroadcastDebriefed::class, 1);
 
         $old = $this->broadcast(['started_at' => now()->subDays(60), 'completed_at' => now()->subDays(60)]);
         $this->deliver($old, $people[0], [], ['sent_at' => now()->subDays(60)]);
         $this->artisan('engage:tick')->assertSuccessful();
         $this->assertNull($old->refresh()->debriefed_at, 'Old broadcasts are not news.');
+
+        config(['trigger-engage-server.insights.event_words' => []]);
+        $this->assertStringContainsString('1 person did "session booked" within 7 days', implode(' ', app(BroadcastDebrief::class)->write($broadcast)['lines']));
     }
 
     public function test_any_result_becomes_an_audience_that_keeps_up(): void

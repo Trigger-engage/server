@@ -117,7 +117,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
                 defaultSettings={defaultSettings}
                 initialPreview={preview}
                 disabled={!editable}
-                leading={<>{audience}<GoalPanel events={events} windows={goalWindows} eventId={form.data.goal_event_id} windowDays={form.data.goal_window_days} noGoal={form.data.no_goal} onChange={setGoal} onWindow={(days) => form.setData('goal_window_days', days)} error={form.errors.goal_event_id || form.errors.goal_window_days || form.errors.no_goal || goalError} editable={editable} />{editable && <ForecastPanel forecast={forecast} channel={broadcast.channel} dirty={form.isDirty} />}<SendingPanel data={form.data} onChange={(patch) => form.setData({ ...form.data, ...patch })} errors={form.errors} hasGoal={Boolean(form.data.goal_event_id)} timezone={workspace.timezone} editable={editable} /><AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} hasGoal={Boolean(form.data.goal_event_id)} audience={planned} baselines={broadcast.baselines} active={active} setActive={setActive} editable={editable} errors={form.errors}
+                leading={<>{audience}<GoalPanel events={events} windows={goalWindows} eventId={form.data.goal_event_id} windowDays={form.data.goal_window_days} noGoal={form.data.no_goal} onChange={setGoal} onWindow={(days) => form.setData('goal_window_days', days)} error={form.errors.goal_event_id || form.errors.goal_window_days || form.errors.no_goal || goalError} editable={editable} />{editable && <ForecastPanel forecast={forecast} channel={broadcast.channel} dirty={form.isDirty} />}<SendingPanel data={form.data} onChange={(patch) => form.setData({ ...form.data, ...patch })} errors={form.errors} goal={events.find((event) => event.id === form.data.goal_event_id) ?? null} timezone={workspace.timezone} editable={editable} /><AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} hasGoal={Boolean(form.data.goal_event_id)} audience={planned} baselines={broadcast.baselines} active={active} setActive={setActive} editable={editable} errors={form.errors}
                     onChange={(next) => { form.setData('variants', next); if (active >= next.length) setActive(Math.max(0, next.length - 1)); }}
                     onMetricChange={(value) => form.setData('ab_metric', value)}
                     testPercent={form.data.ab_test_percent} winnerAfterHours={form.data.ab_winner_after_hours} steerEveryHours={form.data.steer_every_hours} audienceTotal={planned?.total ?? null}
@@ -202,7 +202,7 @@ function TestGroupSettings({ versions, percent, hours, steer, audienceTotal, edi
     let summary = 'Everyone else waits for the winner.';
     if (audienceTotal) {
         summary = waiting > 0
-            ? `${people(testing)} test the versions now. The other ${people(waiting)} ${steering ? 'get it bit by bit' : 'wait for the winner'}.`
+            ? `${people(testing)} test the versions now. The other ${people(waiting)} ${steering ? 'get it in batches' : 'wait for the winner'}.`
             : `That covers all ${people(audienceTotal)}, so no one waits. Lower it to hold people back.`;
     }
 
@@ -222,18 +222,18 @@ function TestGroupSettings({ versions, percent, hours, steer, audienceTotal, edi
             </label>
             <fieldset className="space-y-2 text-xs text-slate-400">
                 <legend className="mb-1 text-slate-300">Then, for everyone else</legend>
-                <label className="flex items-start gap-2"><input type="radio" name="winner-mode" className="mt-0.5 accent-emerald-400" disabled={!editable} checked={mode === 'manual'} onChange={() => onChange(percent, null, null)} /><span>I’ll pick the winner myself on the report</span></label>
+                <label className="flex items-start gap-2"><input type="radio" name="winner-mode" className="mt-0.5 accent-emerald-400" disabled={!editable} checked={mode === 'manual'} onChange={() => onChange(percent, null, null)} /><span>I’ll check the report and pick the winner myself</span></label>
                 <label className="flex flex-wrap items-center gap-2"><input type="radio" name="winner-mode" className="accent-emerald-400" disabled={!editable} checked={mode === 'auto'} onChange={() => onChange(percent, 4, null)} />Send the winner after
                     <input type="number" min="1" max="168" aria-label="Hours to wait before sending the winner" disabled={!editable || mode !== 'auto'} className={`${inlineInputClass} mt-0`} value={auto ? hours : 4} onChange={(e) => onChange(percent, e.target.value === '' ? '' : Number(e.target.value), null)} />
                     hours, if one has clearly won</label>
-                <label className="flex flex-wrap items-center gap-2"><input type="radio" name="winner-mode" className="accent-emerald-400" disabled={!editable} checked={mode === 'steer'} onChange={() => onChange(percent, null, 6)} />Send it bit by bit, every
+                <label className="flex flex-wrap items-center gap-2"><input type="radio" name="winner-mode" className="accent-emerald-400" disabled={!editable} checked={mode === 'steer'} onChange={() => onChange(percent, null, 6)} />Send it in batches, every
                     <input type="number" min="1" max="72" aria-label="Hours between each part of the send" disabled={!editable || mode !== 'steer'} className={`${inlineInputClass} mt-0`} value={steering ? steer : 6} onChange={(e) => onChange(percent, null, e.target.value === '' ? '' : Number(e.target.value))} />
                     hours</label>
             </fieldset>
             <p className="text-[11px] leading-5 text-slate-500">{{
                 manual: 'They wait until you choose.',
                 auto: 'If no version has clearly won by then, nothing goes out on its own. You pick on the report.',
-                steer: 'Each time, more people get it, and most of them get the version doing better. If the people you left out start doing better than the ones who got it, it pauses itself and tells you.',
+                steer: 'We send it one batch at a time. Most people in each new batch get the version that is doing better. If you left some people out and they do better than the people who got it, we pause it and tell you.',
             }[mode]}</p>
         </div>}
     </div>;

@@ -22,7 +22,7 @@ class AudienceFatigue
     protected const LOOK_BACK_DAYS = 60;
 
     /** The reason on a recipient who was left out for this. */
-    public const SKIP_REASON = 'Left out to give them a rest from messages.';
+    public const SKIP_REASON = 'Skipped because they may be tired of our messages.';
 
     /**
      * @return array{people: int, crowded: int, ignoring: int, tired: int, score: int, level: 'low'|'medium'|'high'}

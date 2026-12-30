@@ -38,31 +38,31 @@ function League({ league }) {
 
 function lessonText({ channel, kind, value, rate, rest_rate: rest }) {
     const what = {
-        sender: `Messages from “${value}”`,
-        time: { morning: 'Morning sends (5am to 11am)', afternoon: 'Afternoon sends (12pm to 4pm)', evening: 'Evening sends (5pm to 10pm)' }[value],
-        weekend: 'Weekend sends',
-        subject: { question: 'Subjects that ask a question', name: 'Subjects with the person’s name', number: 'Subjects with a number', short: 'Short subjects' }[value],
+        sender: [`When the message is from “${value}”`, 'For other senders'],
+        time: [`When we send in the ${{ morning: 'morning (5am to 11am)', afternoon: 'afternoon (12pm to 4pm)', evening: 'evening (5pm to 10pm)' }[value]}`, 'At other times'],
+        weekend: ['When we send at the weekend', 'On weekdays'],
+        subject: { question: ['When the subject is a question', 'When it isn’t'], name: ['When the subject has the person’s name', 'When it doesn’t'], number: ['When the subject has a number in it', 'When it doesn’t'], short: ['When the subject is short', 'When it’s longer'] }[value],
     }[kind];
-    return `${what} get ${rate}% clicks. The others get ${rest}%.`;
+    return `${what[0]}, ${rate}% of people click. ${what[1]}, it’s ${rest}%.`;
 }
 
 function Lessons({ lessons, compared }) {
     return <section className={`${panelClass} mt-6`}>
-        <h2 className="font-semibold">What works for your people</h2>
+        <h2 className="font-semibold">What works for your audience</h2>
         {lessons.length === 0
             ? <p className="mt-2 text-sm leading-6 text-slate-400">{compared < 6
                 ? `You have ${count(compared, 'broadcast')} we can learn from. We need at least 6, each sent to 50 people or more.`
-                : 'Nothing stands out yet. Your broadcasts do about the same, whoever they come from and whenever you send them.'}</p>
+                : 'Nothing stands out yet. Your broadcasts are all doing about the same, no matter who sends them or what time.'}</p>
             : <ul className="mt-4 space-y-3">{lessons.map((lesson) => <li key={`${lesson.channel}-${lesson.kind}-${lesson.value}`} className="flex items-start gap-3 text-sm leading-6 text-slate-200">
                 <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-xs ${lesson.better ? 'bg-emerald-400/10 text-emerald-300' : 'bg-amber-400/10 text-amber-200'}`}>{lesson.better ? 'Better' : 'Worse'}</span>
-                <span>{lessonText(lesson)} <span className="text-xs text-slate-400">From {count(lesson.broadcasts, 'broadcast')}</span></span>
+                <span>{lessonText(lesson)} <span className="text-xs text-slate-400">This is from {count(lesson.broadcasts, 'broadcast')}</span></span>
             </li>)}</ul>}
-        {lessons.length > 1 && <p className="mt-4 text-xs leading-5 text-slate-400">Some of these may be the same broadcasts counted twice, like one person who always sends in the evening. Run an A/B test to be sure.</p>}
+        {lessons.length > 1 && <p className="mt-4 text-xs leading-5 text-slate-400">If one person always sends in the evening, we can’t tell if people click because of who sent it or because of the time. Run an A/B test to be sure.</p>}
     </section>;
 }
 
 function Tests({ tests }) {
-    const verb = { opened: 'opened', clicked: 'clicked', converted: 'did the goal' };
+    const verb = { opened: 'opened', clicked: 'clicked', converted: 'reached the goal' };
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">A/B tests with a clear winner</h2>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">{tests.map((test) => <div key={test.id} className="rounded-lg border border-white/10 bg-slate-950/40 p-4 text-sm">
@@ -77,7 +77,7 @@ const COLUMNS = [
     { key: 'sent', label: 'Sent' },
     { key: 'open', label: 'Opened', value: (stats) => stats.real_open_rate ?? stats.open_rate, percent: true },
     { key: 'click_rate', label: 'Clicked', percent: true },
-    { key: 'conversion_rate', label: 'Did the goal', percent: true, needsGoal: true },
+    { key: 'conversion_rate', label: 'Reached the goal', percent: true, needsGoal: true },
     { key: 'money', label: 'Money that came in', money: true },
     { key: 'unsubscribe_rate', label: 'Unsubscribed', percent: true },
 ];
@@ -99,7 +99,7 @@ function Table({ broadcasts }) {
 
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">Every broadcast</h2>
-        <p className="mt-1 text-xs text-slate-400">Choose a column to put the best one first. Older emails count opens by mail apps too, so compare clicks when you can.</p>
+        <p className="mt-1 text-xs text-slate-400">Choose a column to put the best one first. For older emails, the opens include the ones mail apps open by themselves, so compare clicks when you can.</p>
         <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[52rem] text-left text-sm">
             <thead><tr className="text-xs text-slate-400"><th className="pb-3 pr-4 font-medium">Broadcast</th>{COLUMNS.map((column) => <th key={column.key} aria-sort={sort === column.key ? 'descending' : undefined} className="pb-3 pl-4 text-right font-medium"><button type="button" onClick={() => setSort(column.key)} className={sort === column.key ? 'text-emerald-300' : 'hover:text-slate-200'}>{column.label}{sort === column.key && ' ↓'}</button></th>)}</tr></thead>
             <tbody className="divide-y divide-white/[0.07]">{rows.map((broadcast) => <tr key={broadcast.id}>

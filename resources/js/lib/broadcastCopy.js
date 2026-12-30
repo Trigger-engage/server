@@ -12,12 +12,12 @@ export function sendConfirmText(broadcast, verb = 'Send') {
     let split = '';
     if (versions >= 2) {
         split = broadcast.ab_test_percent
-            ? `${versions} versions go to a ${broadcast.ab_test_percent}% test group first. ${broadcast.steer_every_hours ? `Everyone else gets it bit by bit, every ${broadcast.steer_every_hours} hours.` : 'Everyone else waits for the winner.'} `
+            ? `${versions} versions go to a ${broadcast.ab_test_percent}% test group first. ${broadcast.steer_every_hours ? `Everyone else gets it in batches, every ${count(broadcast.steer_every_hours, 'hour')}.` : 'Everyone else waits for the winner.'} `
             : `It goes out as ${versions} versions, each to its share of the audience. `;
     }
     const holdout = broadcast.holdout_percent ? `${broadcast.holdout_percent}% of them won't get it, so you can compare. ` : '';
     const finality = split + holdout + (broadcast.best_hour
-        ? "It goes out over the next 24 hours, at the time each person usually opens. What has gone out can't be undone."
+        ? "It goes out over the next 24 hours, at the time each person usually opens our messages. What has gone out can't be undone."
         : "Sending starts immediately and can't be undone.");
 
     if (!audience) {
@@ -86,43 +86,45 @@ export function howLong(seconds) {
 export const hourName = (hour) => `${hour % 12 === 0 ? 12 : hour % 12}${hour < 12 ? 'am' : 'pm'}`;
 
 // Why a broadcast paused itself: what went wrong, then what to do about it.
-export function brakeText(reason) {
+export function brakeText(reason, goal = null) {
+    const did = goal?.words?.did ?? 'did what you wanted';
     return {
         bounces: ['Too many emails were bouncing, so we paused it', 'More than 2% of these addresses don’t work. If we keep sending, Gmail and Yahoo may start putting all our emails in spam. Check where this list came from before you unpause it.'],
         complaints: ['People were marking this as spam, so we paused it', 'Gmail starts blocking a sender when 3 in every 1,000 people do this. Read the message again, and check that these people asked to hear from us.'],
-        no_clicks: ['Nobody had clicked anything, so we paused it', 'By now a few people should have. The links may be broken. Send yourself a test and click every one.'],
-        worse_than_nothing: ['This message seems to be putting people off, so we paused it', 'The people who got it are doing the goal less than the people we left out. Read it again before you send it to anyone else.'],
+        no_clicks: ['Nobody clicked anything, so we paused it', 'By now, some people should have clicked. The links may be broken. Send yourself a test and click every link.'],
+        worse_than_nothing: ['This message may be discouraging people, so we paused it', `More of the people we left out ${did}, compared with the people who got it. Read it again before you send it to anyone else.`],
     }[reason] ?? ['We paused this broadcast', 'Something looked wrong. Check the numbers below before you unpause it.'];
 }
 
 // What leaving people out told us. Null while there is nothing to say.
-export function liftText(lift) {
+export function liftText(lift, words) {
     const goal = lift?.goal;
     if (!goal) return null;
+    const { did, done } = words ?? { did: 'did it', done: 'done it' };
     const left = people(lift.people.holdout);
     if (goal.verdict === 'too_early') {
         return {
             title: 'Too early to say if this message made a difference',
             body: lift.still_counting
-                ? `We left out ${left} to compare. Check back when more people have done the goal.`
-                : `We left out ${left} to compare, but too few people did the goal on either side. Leave out more people next time.`,
+                ? `We left out ${left} to compare. Check again when more people have ${done}.`
+                : `We left out ${left} to compare, but too few people ${did} on either side. Leave out more people next time.`,
         };
     }
     if (goal.verdict === 'better') {
         return {
-            title: `About ${people(goal.extra)} did it because of this message`,
-            body: `It could be as few as ${goal.extra_low.toLocaleString()} or as many as ${goal.extra_high.toLocaleString()}. The rest would have done it anyway.`,
+            title: `About ${people(goal.extra)} ${did} because of this message`,
+            body: `It could be as few as ${goal.extra_low.toLocaleString()} or as many as ${goal.extra_high.toLocaleString()}. Everyone else who ${did} would have done it anyway.`,
         };
     }
     if (goal.verdict === 'worse') {
         return {
-            title: 'People who didn’t get this message did better',
-            body: 'It may have put people off. Find out why before you send something like it again.',
+            title: `More of the people who didn’t get this message ${did}`,
+            body: 'The message may have discouraged people. Find out why before you send something like it again.',
         };
     }
     return {
         title: 'We can’t say this message made a difference',
-        body: 'The people who didn’t get it did the goal about as often.',
+        body: `The people who didn’t get it ${did} just as much.`,
     };
 }
 
@@ -131,7 +133,7 @@ export function forecastBasis(forecast) {
     return {
         same_segment: `Based on the last ${count(n, 'broadcast')} to this segment.`,
         same_channel: `Based on your last ${count(n, 'broadcast')} on this channel.`,
-        recent_messages: 'There are few past broadcasts to go by, so this is a rough guess.',
+        recent_messages: 'We don’t have many past broadcasts to check, so this is a rough guess.',
     }[forecast.based_on];
 }
 

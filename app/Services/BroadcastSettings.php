@@ -44,7 +44,7 @@ class BroadcastSettings
         if ($hasGoal) {
             $changes = [...$changes, ...($broadcast === null || ($data['no_goal'] ?? false) || $broadcast->no_goal ? ['no_goal' => false] : [])];
         } elseif ($holdout) {
-            throw ValidationException::withMessages(['holdout_percent' => 'Choose a goal before leaving people out. The goal is what we compare them on.']);
+            throw ValidationException::withMessages(['holdout_percent' => 'Choose a goal first. Without one, there is nothing to compare.']);
         }
 
         if (filled($changes['deadline_at'] ?? null)) {

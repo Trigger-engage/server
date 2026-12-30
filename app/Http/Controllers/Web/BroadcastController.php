@@ -29,6 +29,7 @@ use TriggerEngage\Server\Services\BroadcastSettings;
 use TriggerEngage\Server\Services\BroadcastStats;
 use TriggerEngage\Server\Services\BroadcastTemplates;
 use TriggerEngage\Server\Services\BroadcastVariants;
+use TriggerEngage\Server\Support\EventWords;
 
 class BroadcastController extends Controller
 {
@@ -139,7 +140,7 @@ class BroadcastController extends Controller
             'forecast' => $broadcast->isEditable() && $broadcast->segment
                 ? Inertia::defer(fn () => app(BroadcastForecast::class)->for($broadcast))
                 : null,
-            'events' => $workspace->events()->orderBy('name')->get(['id', 'name']),
+            'events' => $workspace->events()->orderBy('name')->get(['id', 'name'])->map(fn ($event) => [...$event->only('id', 'name'), 'words' => EventWords::for($event->name)]),
             'goalWindows' => Broadcast::GOAL_WINDOWS,
             'preview' => $this->renderPreview($broadcast->messageTemplate()),
             'defaultSettings' => $this->layouts->brandFor($workspace),
@@ -387,7 +388,7 @@ class BroadcastController extends Controller
         $people = $segment->people()->count();
 
         return redirect()->route('engage.segments.show', $segment)
-            ->with('success', "Audience saved with {$people} ".str('person')->plural($people).'. It updates itself as people act.');
+            ->with('success', "Audience saved with {$people} ".str('person')->plural($people).'. The list will keep updating itself.');
     }
 
     /**
