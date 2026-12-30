@@ -114,13 +114,18 @@ undeliverable people are skipped, and a draft can only be sent once.
 
 A broadcast that is still sending can be **paused** and **unpaused**. Unpausing goes on to the people
 it hadn't reached, from the same snapshot and with the same message. Pausing doesn't call back what
-was already sent. A goal's window keeps running from when the broadcast first started, so people sent
-to after a long pause have less of it left.
+was already sent. A goal is counted for each person from when it was sent to them, so people reached
+after a long pause still get the whole window.
+
+It can also pause itself, when too many emails bounce, people mark it as spam, or nobody clicks. What the
+report counts, and how it decides, is in [Broadcast reports](guides/broadcast-reports.md).
 
 ## Suppression & unsubscribe
 
-A person can be suppressed per channel (unsubscribe, bounce, complaint, manual). Suppressed
-people are skipped on send, with the skip recorded on the run step. Every email carries a
+A person can be suppressed per channel (unsubscribe, bounce, invalid, complaint, manual). Suppressed
+people are skipped on send, with the skip recorded on the run step. An address that bounces for good,
+or that the provider says isn't real, is
+[suppressed automatically](guides/subscriptions.md#dead-addresses-come-off-by-themselves). Every email carries a
 signed unsubscribe link.
 
 ## Analytics

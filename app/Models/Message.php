@@ -16,6 +16,9 @@ class Message extends Model
         'delivered_at' => 'datetime',
         'unsubscribed_at' => 'datetime',
         'opened_at' => 'datetime',
+        'human_opened_at' => 'datetime',
+        'replied_at' => 'datetime',
+        'complained_at' => 'datetime',
         'clicked_at' => 'datetime',
         'bounced_at' => 'datetime',
     ];

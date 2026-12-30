@@ -4,6 +4,7 @@ namespace TriggerEngage\Server\Mcp;
 
 use Illuminate\Contracts\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use TriggerEngage\Server\Models\Person;
 
 /**
@@ -133,9 +134,10 @@ abstract class Tool
      * than asked for to know whether another page exists.
      *
      * @param  callable(Model): array<string, mixed>  $map
+     * @param  (callable(Collection<int, Model>): mixed)|null  $prepare  given the whole page before any of it is mapped
      * @return array{items: array<int, array<string, mixed>>, page: int, limit: int, has_more: bool, next_page: int|null}
      */
-    protected function page(Builder $query, array $arguments, callable $map): array
+    protected function page(Builder $query, array $arguments, callable $map, ?callable $prepare = null): array
     {
         $limit = (int) ($arguments['limit'] ?? self::DEFAULT_LIMIT);
         $page = (int) ($arguments['page'] ?? 1);
@@ -144,7 +146,7 @@ abstract class Tool
         $hasMore = $rows->count() > $limit;
 
         return [
-            'items' => $rows->take($limit)->map($map)->values()->all(),
+            'items' => $rows->take($limit)->tap($prepare ?? fn () => null)->map($map)->values()->all(),
             'page' => $page,
             'limit' => $limit,
             'has_more' => $hasMore,

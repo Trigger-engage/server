@@ -130,9 +130,37 @@ class Ingest
             throw $exception;
         }
 
+        // Only for reports, so it must never stop a journey from starting.
+        rescue(fn () => $this->noteMoney($event, $payload['data'] ?? []));
+
         ProcessEventOccurrence::dispatch($occurrence->id);
 
         return $occurrence;
+    }
+
+    /**
+     * Remember that an event brings an amount with it (`amount_minor`, in the
+     * currency's smallest unit), so broadcast reports know which events to add
+     * up without reading every payload. The column is missing on a host that
+     * has the code but not the migration yet; events must still be recorded.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    protected function noteMoney(Event $event, array $data): void
+    {
+        if (! is_numeric($data['amount_minor'] ?? null)) {
+            return;
+        }
+
+        // An event seen for the first time was only just created, and doesn't
+        // hold the columns the database filled in.
+        if ($event->wasRecentlyCreated) {
+            $event->refresh();
+        }
+
+        if (array_key_exists('carries_money', $event->getAttributes()) && ! $event->carries_money) {
+            $event->update(['carries_money' => true]);
+        }
     }
 
     /**

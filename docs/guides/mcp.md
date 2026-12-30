@@ -69,7 +69,9 @@ your app's key; the key list shows when each one was last used.
 | `list_automations` / `get_automation` | Journeys step by step in plain words, with how many runs completed, skipped or failed each step, and why |
 | `list_runs` / `get_run` | One person's trip through a journey: each step's outcome, waits, goals, and what happens next |
 | `search_messages` / `get_message` | The messages log, and one message as sent (readable text, or HTML on request) |
-| `list_broadcasts` / `get_broadcast` | Outcome counts, grouped failure reasons, and the audience a draft would actually reach |
+| `list_broadcasts` / `get_broadcast` | How each broadcast did (opens, clicks, goal, money, unsubscribes, what it caused), grouped failure reasons, and the audience a draft would actually reach |
+| `compare_broadcasts` | Every sent broadcast side by side, and what the good ones have in common |
+| `forecast_broadcast` | What a draft will probably do, and whether its A/B test is big enough |
 | `get_analytics` | The Analytics page's totals, deltas, funnel and channel split |
 | `get_push_opens` | The Push opens page: open rate, time to open, every push source, and push A/B tests compared on opens |
 | `diagnose_delivery` | Why a person did or didn't get an automation's or a broadcast's message |
@@ -104,6 +106,7 @@ and Claude Desktop ask before each call.
 | `duplicate_template` | Copies a template under a new name | The way to change a live template: edit the copy, point a journey draft at it |
 | `create_segment` | A rule or manual segment, filled straight away | Filled **without** `segment_entered` events, so no journey starts |
 | `update_segment` | Renames a segment or replaces its rules (filled quietly again) | New rules are **refused** for a segment a live journey uses, or that other segments' rules include |
+| `create_segment_from_broadcast` | A segment of the people behind one result of a sent broadcast, such as those who clicked but didn't do its goal | Keeps itself up to date and messages nobody |
 | `create_broadcast_draft` / `update_broadcast_draft` | A campaign to a segment, content copied from a template, with its audience estimate. `ab_test` sets up an [A/B test](./ab-testing.md#broadcasts): versions, leader metric, test group and automatic winner | Stays a draft; only drafts can be edited; a person presses Send |
 | `create_automation_draft` / `update_automation_draft` / `discard_automation_draft` | A journey as the editor's own step list, built and checked by the editor's own builder | Saved beside the live version, which keeps running; a person publishes it from the editor |
 | `send_test` | Emails a template or broadcast draft, filled in for a real person or the sample, with "[Test]" in the subject | Only to the caller's own address, which the host sets; no message is logged |

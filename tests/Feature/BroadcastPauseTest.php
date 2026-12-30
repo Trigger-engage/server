@@ -222,9 +222,10 @@ class BroadcastPauseTest extends TestCase
 
     public function test_pausing_holds_an_ab_winner_and_the_wait_carries_on_after(): void
     {
-        $broadcast = $this->sendAbTest(winnerAfterHours: 4);
-        $this->assertSame(['held' => 8, 'sent' => 2], $this->statuses($broadcast));
-        $broadcast->recipients()->where('variant', 'A')->sole()->message->update(['delivered_at' => now(), 'opened_at' => now()]);
+        config(['trigger-engage-server.broadcasts.sync_inline_max' => 500]);
+        $broadcast = $this->sendAbTest(winnerAfterHours: 4, people: 70, percent: 86);
+        $this->assertSame(['held' => 10, 'sent' => 60], $this->statuses($broadcast));
+        $broadcast->recipients()->with('message')->where('variant', 'A')->get()->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now(), 'human_opened_at' => now()]));
         $finished = $broadcast->refresh()->completed_at;
 
         $this->travel(3)->hours();
@@ -234,7 +235,7 @@ class BroadcastPauseTest extends TestCase
 
         $this->travel(10)->hours();
         $this->tick();
-        $this->assertSame(['held' => 8, 'sent' => 2], $this->statuses($broadcast), 'Due while paused, so not sent.');
+        $this->assertSame(['held' => 10, 'sent' => 60], $this->statuses($broadcast), 'Due while paused, so not sent.');
 
         // Three of the four hours had passed, so there is one left.
         $this->unpause($broadcast)->assertSessionHas('success', 'Unpaused.');
@@ -245,12 +246,12 @@ class BroadcastPauseTest extends TestCase
         $this->assertTrue(now()->addHour()->equalTo($broadcast->winnerDueAt()));
         $this->travel(59)->minutes();
         $this->tick();
-        $this->assertSame(8, $this->statuses($broadcast)['held']);
+        $this->assertSame(10, $this->statuses($broadcast)['held']);
 
         $this->travel(2)->minutes();
         $this->tick();
         $this->assertSame('A', $broadcast->refresh()->ab_winner);
-        $this->assertSame(['sent' => 10], $this->statuses($broadcast));
+        $this->assertSame(['sent' => 70], $this->statuses($broadcast));
     }
 
     public function test_a_test_group_that_finishes_while_paused_does_not_release_the_winner(): void
@@ -410,13 +411,13 @@ class BroadcastPauseTest extends TestCase
         return $broadcast->refresh();
     }
 
-    /** Ten people: one each on A and B, eight held for the winner. */
-    protected function sendAbTest(?int $winnerAfterHours): Broadcast
+    /** Ten people unless told otherwise: one each on A and B, eight held for the winner. */
+    protected function sendAbTest(?int $winnerAfterHours, int $people = 10, int $percent = 20): Broadcast
     {
         $segment = $this->workspace->segments()->create(['name' => 'Test '.uniqid(), 'type' => Segment::TYPE_MANUAL]);
-        $segment->people()->attach($this->makePeople(10)->pluck('id'), ['source' => 'api', 'added_at' => now()]);
+        $segment->people()->attach($this->makePeople($people)->pluck('id'), ['source' => 'api', 'added_at' => now()]);
         $broadcast = $this->makeBroadcast('draft', $segment);
-        $broadcast->update(['ab_metric' => 'opened', 'ab_test_percent' => 20, 'ab_winner_after_hours' => $winnerAfterHours]);
+        $broadcast->update(['ab_metric' => 'opened', 'ab_test_percent' => $percent, 'ab_winner_after_hours' => $winnerAfterHours]);
         $broadcast->variants()->createMany([['key' => 'A', 'weight' => 50], ['key' => 'B', 'weight' => 50, 'subject' => 'Other']]);
         app(BroadcastSender::class)->send($broadcast);
 
@@ -426,6 +427,7 @@ class BroadcastPauseTest extends TestCase
     protected function makeBroadcast(string $status, ?Segment $segment = null): Broadcast
     {
         return $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Town hall',
             'channel' => 'email',
             'segment_id' => ($segment ?? $this->workspace->segments()->where('type', Segment::TYPE_ALL)->sole())->id,

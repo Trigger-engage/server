@@ -12,7 +12,10 @@ class BroadcastRecipient extends Model
     /** Held back under an A/B test group until a winner is sent to them. */
     public const STATUS_HELD = 'held';
 
-    protected $casts = ['sent_at' => 'datetime', 'winner_send' => 'boolean'];
+    /** Left out on purpose, to compare with the people who got it. Never sent to. */
+    public const STATUS_HOLDOUT = 'holdout';
+
+    protected $casts = ['sent_at' => 'datetime', 'send_after' => 'datetime', 'winner_send' => 'boolean', 'traits' => 'array'];
 
     public function broadcast(): BelongsTo
     {

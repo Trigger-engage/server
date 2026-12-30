@@ -21,13 +21,15 @@ trait DraftsAbTests
 {
     protected const AB_TEST_FORMAT = 'Send 2–4 versions of the message, each to a weighted share of the audience, and see which one '
         .'people open or click. {"versions": [{"weight": 50}, {"weight": 50, "subject": "…"}], "leader_by": "opened"|"clicked"|"converted", '
-        .'"test_group_percent": 20, "send_winner_after_hours": 4}. versions[0] is version A: the broadcast\'s own content, so it '
+        .'"test_group_percent": 20, "send_winner_after_hours": 4, "steer_every_hours": 6}. versions[0] is version A: the broadcast\'s own content, so it '
         .'takes only a weight (change A with the top-level subject, preheader and body). B–D set the subject, preheader or body '
         .'they test; a field they leave out sends A\'s. leader_by defaults to converted when the broadcast has a goal, else opened for email and clicked for SMS and push (converted needs a goal). '
         .'test_group_percent sends the versions to that share of the audience first and holds everyone else back for the '
         .'winner; leave it out to send every version to its full share at once. send_winner_after_hours (needs a test group) '
-        .'sends the leading version to the held people that many hours after sending; with no leader then, nothing is sent '
-        .'and a person picks. Without it a person picks the winner on the delivery report. When updating, a key left out keeps '
+        .'sends the winning version to the held people that many hours after sending, but only if it clearly won (95% confidence); '
+        .'otherwise nothing is sent and a person picks. Without it a person picks the winner on the delivery report. '
+        .'steer_every_hours (needs a test group, instead of send_winner_after_hours) sends the rest in growing waves that many '
+        .'hours apart, more and more of them with the version doing better, and everyone left the winner once one is clear. When updating, a key left out keeps '
         .'its current value, so {"test_group_percent": 10} changes only the test group. null turns the A/B test off.';
 
     /** @return array<string, array<string, mixed>> */
@@ -40,7 +42,7 @@ trait DraftsAbTests
     protected function abTestRules(): array
     {
         return [
-            'ab_test' => ['sometimes', 'nullable', 'array:versions,leader_by,test_group_percent,send_winner_after_hours'],
+            'ab_test' => ['sometimes', 'nullable', 'array:versions,leader_by,test_group_percent,send_winner_after_hours,steer_every_hours'],
             'ab_test.versions' => ['sometimes', 'array', 'list', 'min:2', 'max:4'],
             'ab_test.versions.*' => ['array:weight,subject,preheader,body'],
             'ab_test.versions.*.weight' => ['sometimes', 'integer', 'min:1', 'max:100'],
@@ -50,6 +52,7 @@ trait DraftsAbTests
             'ab_test.leader_by' => ['sometimes', 'nullable', Rule::in(BroadcastVariants::METRICS)],
             'ab_test.test_group_percent' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:99'],
             'ab_test.send_winner_after_hours' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:168'],
+            'ab_test.steer_every_hours' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:72'],
         ];
     }
 
@@ -60,7 +63,7 @@ trait DraftsAbTests
      *
      * @param  array<string, mixed>  $arguments
      * @param  array<string, mixed>  $content  the broadcast's content after this call (version A)
-     * @return array{versions: array<int, array<string, mixed>>, metric: ?string, percent: ?int, hours: ?int}|null
+     * @return array{versions: array<int, array<string, mixed>>, metric: ?string, percent: ?int, hours: ?int, steer: ?int}|null
      */
     protected function plannedAbTest(array $arguments, array $content, ?Broadcast $broadcast, Context $context): ?array
     {
@@ -70,7 +73,7 @@ trait DraftsAbTests
 
         $abTest = $arguments['ab_test'];
         if ($abTest === null) {
-            return ['versions' => [], 'metric' => null, 'percent' => null, 'hours' => null];
+            return ['versions' => [], 'metric' => null, 'percent' => null, 'hours' => null, 'steer' => null];
         }
 
         $current = $broadcast?->variants ?? collect();
@@ -88,9 +91,19 @@ trait DraftsAbTests
         $percent = $keep('test_group_percent', $broadcast?->ab_test_percent);
         $hours = $keep('send_winner_after_hours', $broadcast?->ab_winner_after_hours);
 
+        $steer = $keep('steer_every_hours', $broadcast?->steer_every_hours);
+
         if ($hours !== null && $percent === null) {
             throw new ToolError('send_winner_after_hours needs a test_group_percent: without a test group, no one is held back to receive the winner.');
         }
+        if ($steer !== null && $percent === null) {
+            throw new ToolError('steer_every_hours needs a test_group_percent: without a test group, no one is held back to steer.');
+        }
+        if (($abTest['steer_every_hours'] ?? null) !== null && ($abTest['send_winner_after_hours'] ?? null) !== null) {
+            throw new ToolError('Pick one: steer_every_hours, or send_winner_after_hours.');
+        }
+        // Naming one switches the draft over from the other.
+        $steer = ($abTest['send_winner_after_hours'] ?? null) !== null ? null : $steer;
 
         foreach (array_slice($versions, 1, null, true) as $index => $version) {
             $merged = $content;
@@ -112,13 +125,14 @@ trait DraftsAbTests
             'metric' => $keep('leader_by', $broadcast?->ab_metric),
             'percent' => $percent,
             'hours' => $hours,
+            'steer' => $steer,
         ];
     }
 
-    /** @param  array{versions: array<int, array<string, mixed>>, metric: ?string, percent: ?int, hours: ?int}  $plan */
+    /** @param  array{versions: array<int, array<string, mixed>>, metric: ?string, percent: ?int, hours: ?int, steer: ?int}  $plan */
     protected function applyAbTest(Broadcast $broadcast, array $plan): void
     {
-        app(BroadcastVariants::class)->sync($broadcast, $plan['versions'], $plan['metric'], $plan['percent'], $plan['hours']);
+        app(BroadcastVariants::class)->sync($broadcast, $plan['versions'], $plan['metric'], $plan['percent'], $plan['hours'], $plan['steer']);
     }
 
     /**
@@ -152,6 +166,7 @@ trait DraftsAbTests
             'leader_by' => $broadcast->abMetric(),
             'test_group_percent' => $broadcast->ab_test_percent,
             'send_winner_after_hours' => $broadcast->ab_winner_after_hours,
+            'steer_every_hours' => $broadcast->steer_every_hours,
             'segment_members' => $total,
             'tested_now' => $testing,
             'held_for_winner' => $total - $testing,

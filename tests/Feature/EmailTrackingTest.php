@@ -99,6 +99,7 @@ class EmailTrackingTest extends TestCase
     {
         [, , $message] = $this->sendOne();
         $target = 'https://mytherapist.ng/book?a=1&b=2';
+        $this->travel(5)->minutes();
 
         $this->get(URL::signedRoute('tracking.click', ['message' => $message->id, 'u' => $target]))->assertRedirect($target);
 

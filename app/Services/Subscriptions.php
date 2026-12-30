@@ -23,9 +23,10 @@ class Subscriptions
 
     /**
      * Suppressions a recipient cannot lift from a public page: the address
-     * bounced or its owner reported spam. Only someone in the dashboard can.
+     * doesn't work or its owner reported spam. Only someone in the dashboard
+     * can, or a new address for the first two.
      */
-    public const PROTECTED_REASONS = ['bounce', 'complaint'];
+    public const PROTECTED_REASONS = [...DeadAddresses::REASONS, 'complaint'];
 
     public function __construct(protected SegmentManager $segments) {}
 
@@ -97,9 +98,15 @@ class Subscriptions
                 $person->update(['unsubscribed_at' => null]);
             }
 
-            $person->suppressions()->where('channel', $channel)->get()
+            $lifted = $person->suppressions()->where('channel', $channel)->get()
                 ->filter(fn ($row) => $liftable($row->reason))
                 ->each->delete();
+
+            // Someone checked this address and says it works, so a bounce from
+            // before now can't take it off again when receipts are replayed.
+            if ($lifted->whereIn('reason', DeadAddresses::REASONS)->isNotEmpty() && array_key_exists('email_ok_at', $person->refresh()->getAttributes())) {
+                $person->update(['email_ok_at' => now()]);
+            }
         });
 
         $now = ! $person->refresh()->isSuppressed($channel);

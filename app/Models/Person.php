@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use TriggerEngage\Server\Services\DeadAddresses;
 
 class Person extends Model
 {
@@ -16,11 +17,17 @@ class Person extends Model
     protected $casts = [
         'attributes' => 'array',
         'unsubscribed_at' => 'datetime',
+        'email_ok_at' => 'datetime',
     ];
 
     protected static function booted(): void
     {
         static::created(fn (Person $person) => Segment::includePerson($person));
+        static::updated(function (Person $person): void {
+            if ($person->wasChanged('email')) {
+                app(DeadAddresses::class)->addressChanged($person);
+            }
+        });
     }
 
     public function workspace(): BelongsTo

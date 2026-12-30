@@ -5,6 +5,7 @@ namespace TriggerEngage\Server\Engine;
 use Illuminate\Contracts\Database\Query\Builder as BuilderContract;
 use Illuminate\Database\Eloquent\Builder;
 use TriggerEngage\Server\Models\Person;
+use TriggerEngage\Server\Services\BroadcastAudiences;
 
 /**
  * Translates a segment rule group into a People query. Both the full segment
@@ -19,6 +20,7 @@ use TriggerEngage\Server\Models\Person;
  *     {"kind":"event","event_id":5,"performed":true,"within_days":30,
  *      "count_operator":"gte","count":3},
  *     {"kind":"segment","segment_id":9,"in":false},
+ *     {"kind":"broadcast","broadcast_id":6,"result":"clicked","link":null},
  *     {"kind":"group","match":"any","conditions":[...]}
  *   ]
  * }
@@ -77,6 +79,7 @@ class SegmentRuleQuery
             'group' => $this->applyGroup($query, $condition),
             'event' => $this->applyEventCondition($query, $condition),
             'segment' => $this->applySegmentCondition($query, $condition),
+            'broadcast' => $this->applyBroadcastCondition($query, $condition),
             default => $this->applyAttributeCondition($query, $condition),
         };
     }
@@ -151,6 +154,17 @@ class SegmentRuleQuery
             'eq' => ['=', $count],
             default => ['>=', $count],
         };
+    }
+
+    /** People by what they did with one broadcast; see BroadcastAudiences. */
+    protected function applyBroadcastCondition(Builder $query, array $condition): void
+    {
+        $recipients = app(BroadcastAudiences::class)->recipients($condition);
+
+        // The broadcast is gone, or lost its goal: nobody, never everybody.
+        $recipients === null
+            ? $query->whereRaw('1 = 0')
+            : $query->whereExists($recipients->selectRaw('1')->whereColumn('broadcast_recipients.person_id', 'people.id'));
     }
 
     protected function applySegmentCondition(Builder $query, array $condition): void

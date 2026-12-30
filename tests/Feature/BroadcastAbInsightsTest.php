@@ -58,7 +58,10 @@ class BroadcastAbInsightsTest extends TestCase
 
         $this->post('/app/broadcasts', ['name' => 'Test '.$channel, 'channel' => $channel, 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $delivery->id], $this->headers);
 
-        return $this->workspace->broadcasts()->latest('id')->first();
+        $broadcast = $this->workspace->broadcasts()->latest('id')->first();
+        $broadcast->update(['no_goal' => true]);
+
+        return $broadcast;
     }
 
     protected function save(Broadcast $broadcast, array $extra = [])
@@ -133,7 +136,7 @@ class BroadcastAbInsightsTest extends TestCase
         $this->artisan('engage:tick')->assertSuccessful();
         $open = function (string $variant, int $count) use ($broadcast) {
             $broadcast->recipients()->where('variant', $variant)->with('message')->get()->take($count)
-                ->each(fn ($recipient) => $recipient->message->update(['opened_at' => now()]));
+                ->each(fn ($recipient) => $recipient->message->update(['opened_at' => now(), 'human_opened_at' => now()]));
         };
 
         $open('A', 10);
@@ -142,7 +145,7 @@ class BroadcastAbInsightsTest extends TestCase
         $this->assertSame(['B', 'clear'], [$clear['leading'], $clear['verdict']]);
         $this->assertGreaterThanOrEqual(95, $clear['confidence']);
 
-        $broadcast->recipients()->with('message')->get()->each(fn ($recipient) => $recipient->message->update(['opened_at' => null]));
+        $broadcast->recipients()->with('message')->get()->each(fn ($recipient) => $recipient->message->update(['opened_at' => null, 'human_opened_at' => null]));
         $open('A', 12);
         $open('B', 14);
         $close = app(BroadcastVariants::class)->results($broadcast->fresh());

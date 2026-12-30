@@ -178,6 +178,7 @@ class EmailLinkGuardTest extends TestCase
             'workspace_id' => $this->workspace->id, 'external_id' => "sms-{$n}", 'phone' => "23480100000{$n}0",
         ]));
         $broadcast = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Reminder', 'channel' => 'sms', 'segment_id' => $this->allPeople()->id,
             'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'sending', 'body' => 'Hi', 'started_at' => now()->subHour(),
         ]);
@@ -430,6 +431,7 @@ class EmailLinkGuardTest extends TestCase
     protected function makeBroadcast(string $status): Broadcast
     {
         return $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Town hall',
             'channel' => 'email',
             'segment_id' => $this->allPeople()->id,

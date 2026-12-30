@@ -41,6 +41,7 @@ class MessagesLogTest extends TestCase
 
         $tobi = Person::create(['workspace_id' => $workspace->id, 'external_id' => 'user-7', 'email' => 'tobi@example.com', 'phone' => '+2348000000007']);
         $broadcast = $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'July update',
             'channel' => 'email',
             'segment_id' => $workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),

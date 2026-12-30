@@ -9,6 +9,8 @@ use Inertia\Inertia;
 use Inertia\Response;
 use TriggerEngage\Server\Http\Controllers\Controller;
 use TriggerEngage\Server\Models\Person;
+use TriggerEngage\Server\Services\BestHours;
+use TriggerEngage\Server\Services\DeadAddresses;
 use TriggerEngage\Server\Services\Ingest;
 use TriggerEngage\Server\Services\Subscriptions;
 
@@ -18,12 +20,15 @@ class PersonController extends Controller
     {
         $workspace = $request->attributes->get('workspace');
         $search = trim($request->string('search')->toString());
+        $deadEmail = $request->string('email')->toString() === 'dead';
         $people = Person::query()->where('workspace_id', $workspace->id)
             ->when($search, fn ($query) => $query->where(function ($nested) use ($search) {
                 $nested->where('external_id', 'like', "%{$search}%")
                     ->orWhere('email', 'like', "%{$search}%")
                     ->orWhere('phone', 'like', "%{$search}%");
             }))
+            ->when($deadEmail, fn ($query) => $query->whereHas('suppressions', fn ($rows) => $rows
+                ->where('channel', 'email')->whereIn('reason', DeadAddresses::REASONS)))
             ->withCount(['segments', 'occurrences'])
             ->latest('updated_at')->paginate(25)->withQueryString()
             ->through(fn (Person $person) => [
@@ -36,7 +41,7 @@ class PersonController extends Controller
         return Inertia::render('People/Index', [
             'workspace' => $workspace->only('id', 'public_id', 'name', 'timezone'),
             'people' => $people,
-            'filters' => ['search' => $search],
+            'filters' => ['search' => $search, 'email' => $deadEmail ? 'dead' : ''],
         ]);
     }
 
@@ -78,6 +83,7 @@ class PersonController extends Controller
             'recentRuns' => $person->automationRuns()->with('automation:id,name')->orderByDesc('id')->limit(5)
                 ->get(['id', 'automation_id', 'person_id', 'status', 'created_at']),
             'subscriptions' => app(Subscriptions::class)->state($person),
+            'bestHour' => rescue(fn () => app(BestHours::class)->forPerson($person), report: false),
         ]);
     }
 

@@ -94,7 +94,7 @@ export default function MessageComposer({
         };
     }, [previewPayload]);
 
-    return <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(420px,0.9fr)]">
+    return <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(420px,0.9fr)]">
         <fieldset disabled={disabled} className="space-y-6 disabled:opacity-70">
             {leading}
 

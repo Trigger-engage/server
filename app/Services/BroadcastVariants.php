@@ -2,12 +2,13 @@
 
 namespace TriggerEngage\Server\Services;
 
-use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastVariant;
+use TriggerEngage\Server\Support\EventWords;
 
 /**
  * A/B tests on broadcasts: storing the versions, splitting the audience
@@ -17,13 +18,15 @@ class BroadcastVariants
 {
     public const METRICS = ['opened', 'clicked', 'converted'];
 
+    public function __construct(protected BroadcastOutcomes $outcomes) {}
+
     /**
      * Replace a draft's versions. Keys are given in order (A, B, C, D), so the
      * editor never has to manage them. An empty list turns the test off.
      *
      * @param  array<int, array{weight?: int|null, subject?: string|null, preheader?: string|null, body?: string|null}>  $variants
      */
-    public function sync(Broadcast $broadcast, array $variants, ?string $metric = null, ?int $testPercent = null, ?int $winnerAfterHours = null): void
+    public function sync(Broadcast $broadcast, array $variants, ?string $metric = null, ?int $testPercent = null, ?int $winnerAfterHours = null, ?int $steerEveryHours = null): void
     {
         $variants = array_values($variants);
 
@@ -35,7 +38,7 @@ class BroadcastVariants
             throw ValidationException::withMessages(['variants' => 'An A/B test can have at most four versions.']);
         }
 
-        DB::transaction(function () use ($broadcast, $variants, $metric, $testPercent, $winnerAfterHours): void {
+        DB::transaction(function () use ($broadcast, $variants, $metric, $testPercent, $winnerAfterHours, $steerEveryHours): void {
             $broadcast->variants()->delete();
 
             foreach ($variants as $index => $variant) {
@@ -55,10 +58,14 @@ class BroadcastVariants
             // A test group only means something under a test, and an automatic
             // winner only means something with people held back for it.
             $testPercent = $testing && $testPercent !== null && $testPercent >= 1 && $testPercent <= 99 ? $testPercent : null;
+            // Steering sends the rest in waves and picks the winner itself, so
+            // the two never run together.
+            $steerEveryHours = $testPercent !== null && $steerEveryHours ? $steerEveryHours : null;
             $broadcast->update([
                 'ab_metric' => $testing ? (in_array($metric, self::METRICS, true) ? $metric : null) : null,
                 'ab_test_percent' => $testPercent,
-                'ab_winner_after_hours' => $testPercent !== null && $winnerAfterHours ? $winnerAfterHours : null,
+                'ab_winner_after_hours' => $testPercent !== null && $winnerAfterHours && ! $steerEveryHours ? $winnerAfterHours : null,
+                ...($steerEveryHours !== null || $broadcast->steer_every_hours !== null ? ['steer_every_hours' => $steerEveryHours] : []),
             ]);
         });
 
@@ -177,7 +184,7 @@ class BroadcastVariants
             return null;
         }
 
-        $rows = $this->outcomeQuery($broadcast)
+        $rows = $this->outcomes->query($broadcast)
             // The test's own numbers: the winner's send to everyone else would
             // swamp its version's rates and make the comparison meaningless.
             ->where('broadcast_recipients.winner_send', false)
@@ -196,17 +203,33 @@ class BroadcastVariants
                 'key' => $variant->key,
                 'weight' => $variant->weight,
                 'subject' => $content->subject,
-                ...$this->outcomeNumbers($row),
+                ...$this->outcomes->numbers($row, $broadcast->tellsRealOpensApart()),
             ];
         })->values();
 
         return [
             'metric' => $metric,
-            ...$this->compare($variants, $metric),
+            // A steered send's versions went out at different times and in
+            // different numbers, so it is judged on equal time for everyone.
+            ...$this->compare($broadcast->isSteered() ? app(BroadcastSteering::class)->results($broadcast) : $this->byPeople($variants), $metric),
             'goal' => $this->goalDescription($broadcast),
             'variants' => $variants->all(),
             'test_group' => $this->testGroup($broadcast),
         ];
+    }
+
+    /**
+     * A winner is picked on what people did. A mail app that opens everything
+     * lifts every version alike and hides the real difference.
+     *
+     * @param  Collection<int, array<string, mixed>>  $variants
+     * @return Collection<int, array<string, mixed>>
+     */
+    protected function byPeople(Collection $variants): Collection
+    {
+        return $variants->map(fn (array $variant) => $variant['real_opened'] === null
+            ? $variant
+            : [...$variant, 'opened' => $variant['real_opened'], 'open_rate' => $variant['real_open_rate']]);
     }
 
     /**
@@ -222,7 +245,7 @@ class BroadcastVariants
             return null;
         }
 
-        $numbers = $this->outcomeNumbers($this->outcomeQuery($broadcast)->first());
+        $numbers = $this->outcomes->totals($broadcast);
 
         return [
             ...$this->goalDescription($broadcast),
@@ -281,65 +304,6 @@ class BroadcastVariants
     /** Below this many sends per version a verdict is noise, so none is given. */
     public const MIN_SENDS_FOR_VERDICT = 30;
 
-    protected function outcomeQuery(Broadcast $broadcast): Builder
-    {
-        $query = DB::table('broadcast_recipients')
-            ->leftJoin('messages', 'messages.id', '=', 'broadcast_recipients.message_id')
-            ->where('broadcast_recipients.broadcast_id', $broadcast->id)
-            ->selectRaw('count(*) as recipients')
-            ->selectRaw("sum(case when broadcast_recipients.status = 'sent' then 1 else 0 end) as sent")
-            ->selectRaw("sum(case when broadcast_recipients.status = 'skipped' then 1 else 0 end) as skipped")
-            ->selectRaw("sum(case when broadcast_recipients.status = 'failed' then 1 else 0 end) as failed")
-            ->selectRaw('count(messages.delivered_at) as delivered')
-            ->selectRaw('count(messages.opened_at) as opened')
-            ->selectRaw('count(messages.clicked_at) as clicked')
-            ->selectRaw('count(messages.unsubscribed_at) as unsubscribed');
-
-        if ($broadcast->hasGoal() && $broadcast->started_at) {
-            // The window runs from when the send started, the same moment for
-            // every version, so the comparison is fair and the SQL portable.
-            $from = $broadcast->started_at;
-            $until = $broadcast->started_at->copy()->addDays($broadcast->goal_window_days ?: 7);
-            $converted = DB::table('event_occurrences')
-                ->selectRaw('1')
-                ->whereColumn('event_occurrences.person_id', 'broadcast_recipients.person_id')
-                ->where('event_occurrences.event_id', $broadcast->goal_event_id)
-                ->whereBetween('event_occurrences.occurred_at', [$from, $until]);
-            $query->selectRaw(
-                "sum(case when broadcast_recipients.status = 'sent' and exists ({$converted->toSql()}) then 1 else 0 end) as converted",
-                $converted->getBindings()
-            );
-        } else {
-            $query->selectRaw('0 as converted');
-        }
-
-        return $query;
-    }
-
-    /** @return array<string, int|float|null> */
-    protected function outcomeNumbers(?object $row): array
-    {
-        $count = fn (string $key) => (int) ($row->{$key} ?? 0);
-        $sent = $count('sent');
-        $rate = fn (string $key) => $sent > 0 ? round($count($key) / $sent * 100, 1) : null;
-
-        return [
-            'recipients' => $count('recipients'),
-            'sent' => $sent,
-            'skipped' => $count('skipped'),
-            'failed' => $count('failed'),
-            'delivered' => $count('delivered'),
-            'opened' => $count('opened'),
-            'clicked' => $count('clicked'),
-            'unsubscribed' => $count('unsubscribed'),
-            'converted' => $count('converted'),
-            'open_rate' => $rate('opened'),
-            'click_rate' => $rate('clicked'),
-            'unsubscribe_rate' => $rate('unsubscribed'),
-            'conversion_rate' => $rate('converted'),
-        ];
-    }
-
     /** @return array<string, mixed>|null */
     protected function goalDescription(Broadcast $broadcast): ?array
     {
@@ -348,11 +312,15 @@ class BroadcastVariants
         }
 
         $days = $broadcast->goal_window_days ?: 7;
+        // Everyone has their own window, so counting ends when the last person
+        // it went to runs out of theirs.
+        $lastSent = $broadcast->started_at ? $broadcast->recipients()->max('sent_at') : null;
 
         return [
             'event' => $broadcast->goalEvent?->name,
+            'words' => EventWords::for($broadcast->goalEvent?->name),
             'window_days' => $days,
-            'closes_at' => $broadcast->started_at?->copy()->addDays($days)->toIso8601String(),
+            'closes_at' => ($lastSent ? Carbon::parse($lastSent) : $broadcast->started_at?->copy())?->addDays($days)->toIso8601String(),
         ];
     }
 
@@ -387,6 +355,9 @@ class BroadcastVariants
             'auto_after_hours' => $broadcast->ab_winner_after_hours,
             'auto_due_at' => $broadcast->winnerDueAt()?->toIso8601String(),
             'auto_skipped_at' => $broadcast->ab_winner_auto_skipped_at?->toIso8601String(),
+            'steer_every_hours' => $broadcast->steer_every_hours,
+            'next_wave_at' => $broadcast->ab_winner === null ? $broadcast->waveDueAt()?->toIso8601String() : null,
+            'waves' => $broadcast->steer_waves ?? [],
         ];
     }
 
@@ -438,13 +409,13 @@ class BroadcastVariants
         }
 
         $z = abs($p1 - $p2) / $error;
-        $confidence = (int) floor((1 - 2 * (1 - $this->normalCdf($z))) * 100);
+        $confidence = (int) floor((1 - 2 * (1 - self::normalCdf($z))) * 100);
 
         return ['verdict' => $confidence >= 95 ? 'clear' : 'not_clear', 'confidence' => max(0, $confidence)];
     }
 
     /** Standard normal CDF (Abramowitz and Stegun 7.1.26), accurate to ~1e-7. */
-    protected function normalCdf(float $z): float
+    public static function normalCdf(float $z): float
     {
         $t = 1 / (1 + 0.2316419 * abs($z));
         $density = exp(-$z * $z / 2) / sqrt(2 * M_PI);

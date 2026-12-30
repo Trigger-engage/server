@@ -118,6 +118,33 @@ return [
         'give_up_after_hours' => (int) env('TRIGGER_ENGAGE_BROADCAST_GIVE_UP_HOURS', 24),
     ],
 
+    // Broadcast reports. `groups` splits results by profile properties, as
+    // they were when the message went out: `values` names a group per value,
+    // `buckets` sorts a number into the first one whose `max` it doesn't pass.
+    // For example:
+    //   ['key' => 'plan', 'label' => 'Plan', 'attribute' => 'plan'],
+    //   ['key' => 'orders', 'label' => 'Orders', 'attribute' => 'order_count', 'buckets' => [
+    //       ['max' => 0, 'label' => 'None yet'], ['max' => 3, 'label' => '1 to 3'], ['label' => 'More than 3'],
+    //   ]],
+    // `event_words` says an event the way people do, in the past tense, for
+    // reports and debriefs: ['order_placed' => 'placed an order'].
+    // `support_event` is the event your app sends when someone contacts
+    // support; reports count them after each send. `quiet_events` are left out
+    // of "what people did after clicking". `brakes` stop a broadcast by itself:
+    // the bounce and spam-complaint rates, in percent, and how many must have
+    // gone out before either counts.
+    'insights' => [
+        'groups' => [],
+        'event_words' => [],
+        'support_event' => env('TRIGGER_ENGAGE_SUPPORT_EVENT', 'support_conversation_opened'),
+        'quiet_events' => ['segment_entered', 'segment_left'],
+        'brakes' => [
+            'bounce_percent' => (float) env('TRIGGER_ENGAGE_BRAKE_BOUNCE_PERCENT', 2),
+            'complaint_percent' => (float) env('TRIGGER_ENGAGE_BRAKE_COMPLAINT_PERCENT', 0.25),
+            'min_sent' => (int) env('TRIGGER_ENGAGE_BRAKE_MIN_SENT', 100),
+        ],
+    ],
+
     // Browser push (a `webpush` channel, or an Expo channel with VAPID keys).
     // A browser subscription is a URL that came from outside, so only these
     // push services are ever contacted: an exact host, or `*.example.com`

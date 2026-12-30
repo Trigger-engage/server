@@ -12,31 +12,38 @@ const VALUE_LESS = ['exists', 'not_exists'];
 const freshAttribute = (operators) => ({ kind: 'attribute', field: '', operator: operators[0] ?? 'equals', value: '' });
 const freshEvent = (events) => ({ kind: 'event', event_id: events[0]?.id ?? '', performed: true, within_days: 30, count_operator: 'gte', count: 1 });
 const freshSegment = (segmentOptions) => ({ kind: 'segment', segment_id: segmentOptions[0]?.id ?? '', in: true });
+const freshBroadcast = (broadcasts) => ({ kind: 'broadcast', broadcast_id: broadcasts[0]?.id ?? '', result: 'received', link: null });
+const BROADCAST_RESULTS = {
+    received: 'got', opened: 'opened', not_opened: "didn't open", clicked: 'clicked', opened_not_clicked: "opened but didn't click",
+    clicked_no_goal: "clicked but didn't do what was asked in", goal: 'did what was asked in', no_goal: "didn't do what was asked in",
+    replied: 'replied to', failed: 'never got', holdout: 'was left out of',
+};
+const NEEDS_GOAL = ['clicked_no_goal', 'goal', 'no_goal'];
 const freshGroup = () => ({ kind: 'group', match: 'any', conditions: [] });
 const blankRules = () => ({ match: 'all', conditions: [] });
 
 const xsrfToken = () => decodeURIComponent(document.cookie.split('; ').find((row) => row.startsWith('XSRF-TOKEN='))?.split('=')[1] ?? '');
 
-export default function Index({ workspace, events, segments, operators, countOperators, maxDepth, segmentOptions }) {
+export default function Index({ workspace, events, segments, operators, countOperators, maxDepth, segmentOptions, broadcastOptions = [] }) {
     const [editing, setEditing] = useState(null);
 
     return (
         <Layout title="Segments" workspace={workspace}>
             <PageHeader eyebrow="Audiences" title="Segments" description="All people is always ready for workspace-wide messages. Build narrower audiences manually, from events, or with behavioural rules." />
-            <SegmentForm workspace={workspace} events={events} operators={operators} countOperators={countOperators} maxDepth={maxDepth} segmentOptions={segmentOptions} editing={editing} onDone={() => setEditing(null)} />
+            <SegmentForm workspace={workspace} events={events} operators={operators} countOperators={countOperators} maxDepth={maxDepth} segmentOptions={segmentOptions} broadcastOptions={broadcastOptions} editing={editing} onDone={() => setEditing(null)} />
             <section className={`${panelClass} mt-6`}>
                 <div className="flex justify-between"><h2 className="font-semibold">All segments</h2><span className="text-xs text-slate-500">{segments.length} total</span></div>
                 <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                     {segments.length === 0
                         ? <div className="md:col-span-2 xl:col-span-3"><EmptyState title="No segments yet" description="Create an audience to organize people and send targeted broadcasts." /></div>
-                        : segments.map((segment) => <SegmentCard key={segment.id} segment={segment} events={events} segmentOptions={segmentOptions} onEdit={() => setEditing(segment)} />)}
+                        : segments.map((segment) => <SegmentCard key={segment.id} segment={segment} events={events} segmentOptions={segmentOptions} broadcastOptions={broadcastOptions} onEdit={() => setEditing(segment)} />)}
                 </div>
             </section>
         </Layout>
     );
 }
 
-function SegmentForm({ workspace, events, operators, countOperators, maxDepth, segmentOptions, editing, onDone }) {
+function SegmentForm({ workspace, events, operators, countOperators, maxDepth, segmentOptions, broadcastOptions, editing, onDone }) {
     const isEdit = Boolean(editing);
     const form = useForm({
         name: editing?.name ?? '', description: editing?.description ?? '',
@@ -117,6 +124,7 @@ function SegmentForm({ workspace, events, operators, countOperators, maxDepth, s
                             operators={operators}
                             countOperators={countOperators ?? ['gte', 'lte', 'eq']}
                             segmentOptions={referencableSegments}
+                            broadcastOptions={broadcastOptions}
                             heading="Include a person when"
                         />
                         <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-white/10 pt-4">
@@ -139,7 +147,7 @@ function SegmentForm({ workspace, events, operators, countOperators, maxDepth, s
     );
 }
 
-function GroupEditor({ group, onChange, depth, maxDepth, events, operators, countOperators, segmentOptions, heading = 'Match' }) {
+function GroupEditor({ group, onChange, depth, maxDepth, events, operators, countOperators, segmentOptions, broadcastOptions, heading = 'Match' }) {
     const conditions = group.conditions ?? [];
     const addCondition = (condition) => onChange({ conditions: [...conditions, condition] });
     const updateCondition = (index, patch) => onChange({ conditions: conditions.map((c, i) => i === index ? { ...c, ...patch } : c) });
@@ -161,13 +169,13 @@ function GroupEditor({ group, onChange, depth, maxDepth, events, operators, coun
                     ? (
                         <div key={index} className="rounded-lg border border-violet-400/25 bg-violet-400/[0.05] p-4">
                             <div className="flex items-start justify-between">
-                                <GroupEditor group={condition} onChange={(patch) => updateCondition(index, patch)} depth={depth + 1} maxDepth={maxDepth} events={events} operators={operators} countOperators={countOperators} segmentOptions={segmentOptions} heading="Nested group:" />
+                                <GroupEditor group={condition} onChange={(patch) => updateCondition(index, patch)} depth={depth + 1} maxDepth={maxDepth} events={events} operators={operators} countOperators={countOperators} segmentOptions={segmentOptions} broadcastOptions={broadcastOptions} heading="Nested group:" />
                                 <button type="button" className="ml-3 rounded-md border border-white/10 px-2 py-1 text-xs text-slate-400 hover:bg-white/10" onClick={() => removeCondition(index)}>Remove</button>
                             </div>
                         </div>
                     )
                     : (
-                        <ConditionRow key={index} condition={condition} events={events} operators={operators} countOperators={countOperators} segmentOptions={segmentOptions} onChange={(patch) => updateCondition(index, patch)} onReplace={(next) => replaceCondition(index, next)} onRemove={() => removeCondition(index)} />
+                        <ConditionRow key={index} condition={condition} events={events} operators={operators} countOperators={countOperators} segmentOptions={segmentOptions} broadcastOptions={broadcastOptions} onChange={(patch) => updateCondition(index, patch)} onReplace={(next) => replaceCondition(index, next)} onRemove={() => removeCondition(index)} />
                     ))}
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -180,17 +188,19 @@ function GroupEditor({ group, onChange, depth, maxDepth, events, operators, coun
     );
 }
 
-function ConditionRow({ condition, events, operators, countOperators, segmentOptions, onChange, onReplace, onRemove }) {
+function ConditionRow({ condition, events, operators, countOperators, segmentOptions, broadcastOptions, onChange, onReplace, onRemove }) {
     const swapKind = (kind) => {
         if (kind === 'event') onReplace(freshEvent(events));
         else if (kind === 'segment') onReplace(freshSegment(segmentOptions));
+        else if (kind === 'broadcast') onReplace(freshBroadcast(broadcastOptions));
         else onReplace(freshAttribute(operators));
     };
+    const chosenBroadcast = condition.kind === 'broadcast' ? broadcastOptions.find((x) => Number(x.id) === Number(condition.broadcast_id)) : null;
 
     return (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-slate-950/40 p-3">
             <select aria-label="Condition kind" className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5 text-sm" value={condition.kind} onChange={(e) => swapKind(e.target.value)}>
-                <option value="attribute">Attribute</option><option value="event">Behaviour</option><option value="segment">Segment</option>
+                <option value="attribute">Attribute</option><option value="event">Behaviour</option><option value="segment">Segment</option>{(broadcastOptions.length > 0 || condition.kind === 'broadcast') && <option value="broadcast">Broadcast</option>}
             </select>
             {condition.kind === 'attribute' && (
                 <>
@@ -233,12 +243,24 @@ function ConditionRow({ condition, events, operators, countOperators, segmentOpt
                     </select>
                 </>
             )}
+            {condition.kind === 'broadcast' && (
+                <>
+                    <select aria-label="What they did" className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5 text-sm" value={condition.result} onChange={(e) => onChange({ result: e.target.value })}>
+                        {Object.entries(BROADCAST_RESULTS).filter(([key]) => chosenBroadcast?.has_goal || !NEEDS_GOAL.includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                    <select aria-label="Broadcast" className="max-w-64 rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5 text-sm" value={condition.broadcast_id} onChange={(e) => { const next = broadcastOptions.find((x) => x.id === Number(e.target.value)); onChange({ broadcast_id: Number(e.target.value), link: null, ...(!next?.has_goal && NEEDS_GOAL.includes(condition.result) ? { result: 'received' } : {}) }); }}>
+                        {!chosenBroadcast && <option value={condition.broadcast_id}>Deleted broadcast</option>}
+                        {broadcastOptions.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                    {condition.link && <span className="text-xs text-slate-400">one link only <button type="button" className="ml-1 text-emerald-300 hover:text-emerald-200" onClick={() => onChange({ link: null })}>Use any link</button></span>}
+                </>
+            )}
             <button type="button" className="ml-auto rounded-md border border-white/10 px-2 py-1 text-xs text-slate-400 hover:bg-white/10" onClick={onRemove}>Remove</button>
         </div>
     );
 }
 
-function SegmentCard({ segment, events, segmentOptions, onEdit }) {
+function SegmentCard({ segment, events, segmentOptions, broadcastOptions, onEdit }) {
     const summary = segment.type === 'all' ? 'Automatically includes every profile' : segment.type === 'event' ? `Auto: ${segment.event?.name}` : segment.type === 'rule' ? 'Rule-based' : 'Manual membership';
     const duplicate = () => router.post(engagePath(`segments/${segment.id}/duplicate`), {}, { preserveScroll: true });
 
@@ -249,7 +271,7 @@ function SegmentCard({ segment, events, segmentOptions, onEdit }) {
                 <span className="shrink-0 whitespace-nowrap rounded-full bg-violet-400/10 px-2.5 py-1 text-xs text-violet-200">{segment.people_count} {segment.people_count === 1 ? 'person' : 'people'}</span>
             </div>
             {segment.description && <p className="mt-4 text-sm text-slate-500">{segment.description}</p>}
-            {segment.type === 'rule' && <RuleSummary rules={segment.rules} events={events} segmentOptions={segmentOptions} />}
+            {segment.type === 'rule' && <RuleSummary rules={segment.rules} events={events} segmentOptions={segmentOptions} broadcastOptions={broadcastOptions} />}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-white/[0.06] pt-3 font-mono text-[11px] text-slate-600">
                 <span className="min-w-0 break-all">{segment.public_id}</span>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap font-sans">
@@ -263,11 +285,12 @@ function SegmentCard({ segment, events, segmentOptions, onEdit }) {
     );
 }
 
-function RuleSummary({ rules, events, segmentOptions }) {
+function RuleSummary({ rules, events, segmentOptions, broadcastOptions }) {
     if (!rules?.conditions?.length) return null;
     const describe = (c) => {
         if (c.kind === 'group') return `${c.match === 'any' ? 'any' : 'all'} of: ${c.conditions.map(describe).join('; ')}`;
         if (c.kind === 'segment') return `${c.in === false ? 'not in' : 'in'} ${segmentOptions?.find((s) => Number(s.id) === Number(c.segment_id))?.name ?? 'segment'}`;
+        if (c.kind === 'broadcast') return `${BROADCAST_RESULTS[c.result] ?? c.result} “${broadcastOptions?.find((b) => Number(b.id) === Number(c.broadcast_id))?.name ?? 'deleted broadcast'}”${c.link ? ' (one link)' : ''}`;
         if (c.kind === 'event') {
             const count = c.performed && (c.count ?? 1) > 1 ? ` ${COUNT_LABELS[c.count_operator ?? 'gte']} ${c.count}×` : '';
             return `${c.performed ? 'did' : 'did not'} ${events.find((e) => Number(e.id) === Number(c.event_id))?.name ?? 'event'}${count}${c.within_days ? ` · ${c.within_days}d` : ''}`;

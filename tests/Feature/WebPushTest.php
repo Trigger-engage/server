@@ -283,6 +283,7 @@ class WebPushTest extends TestCase
 
         foreach ($channels as $name => $channel) {
             $workspace->broadcasts()->create([
+                'no_goal' => true,
                 'name' => $name, 'channel' => 'push', 'segment_id' => $segment->id,
                 'template_id' => $template->id, 'channel_id' => $channel->id, 'status' => 'draft', 'body' => 'Hello',
             ]);

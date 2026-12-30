@@ -31,7 +31,10 @@ class BroadcastAbTestTest extends TestCase
         $channel = $this->makeLogEmailChannel($workspace);
         $this->post('/app/broadcasts', ['name' => 'December', 'channel' => 'email', 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $channel->id], $headers);
 
-        return [$workspace, $headers, $workspace->broadcasts()->sole()];
+        $broadcast = $workspace->broadcasts()->sole();
+        $broadcast->update(['no_goal' => true]);
+
+        return [$workspace, $headers, $broadcast];
     }
 
     /** @param  array<int, array<string, mixed>>  $variants */
@@ -58,7 +61,7 @@ class BroadcastAbTestTest extends TestCase
     protected function openVersion(Broadcast $broadcast, string $key): void
     {
         $broadcast->recipients()->with('message')->where('variant', $key)->where('winner_send', false)->get()
-            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now()]));
+            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now(), 'human_opened_at' => now()]));
     }
 
     public function test_each_recipient_gets_one_version_in_proportion_to_the_weights(): void
@@ -106,7 +109,7 @@ class BroadcastAbTestTest extends TestCase
         $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers);
 
         $broadcast->recipients()->with('message')->where('variant', 'B')->get()
-            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now()]));
+            ->each(fn ($recipient) => $recipient->message->update(['delivered_at' => now(), 'opened_at' => now(), 'human_opened_at' => now()]));
         $broadcast->recipients()->with('message')->where('variant', 'A')->first()
             ->message->update(['delivered_at' => now(), 'clicked_at' => now()]);
 
@@ -259,33 +262,37 @@ class BroadcastAbTestTest extends TestCase
 
     public function test_the_tick_sends_the_leader_once_the_wait_is_over_and_leaves_a_tie_to_a_person(): void
     {
-        [$workspace, $headers, $broadcast] = $this->makeDraft(10);
-        $this->saveVariants($broadcast, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Other']], 'opened', ['ab_test_percent' => 20, 'ab_winner_after_hours' => 4]);
+        config(['trigger-engage-server.broadcasts.sync_inline_max' => 500]);
+        // Thirty people on each version, the fewest a clear win can come from.
+        [$workspace, $headers, $broadcast] = $this->makeDraft(80);
+        $this->saveVariants($broadcast, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Other']], 'opened', ['ab_test_percent' => 75, 'ab_winner_after_hours' => 4]);
         $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers);
         $this->openVersion($broadcast, 'A');
 
         $this->travel(3)->hours();
         $this->artisan('engage:tick')->assertSuccessful();
         $this->assertNull($broadcast->refresh()->ab_winner);
-        $this->assertSame(8, $broadcast->recipients()->where('status', 'held')->count());
+        $this->assertSame(20, $broadcast->recipients()->where('status', 'held')->count());
 
         $this->travel(2)->hours();
         $this->artisan('engage:tick')->assertSuccessful();
         $this->assertSame('A', $broadcast->refresh()->ab_winner);
         $this->assertSame(0, $broadcast->recipients()->where('status', 'held')->count());
 
-        // No opens on either version: nobody leads, so nothing goes out on its own.
+        // Nobody clearly won, so nothing goes out on its own.
         $this->travelBack();
-        $tie = $workspace->broadcasts()->create([...$broadcast->only('channel', 'segment_id', 'template_id', 'channel_id', 'subject', 'body'), 'name' => 'Tie', 'status' => 'draft']);
-        $this->saveVariants($tie, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Other']], 'opened', ['ab_test_percent' => 20, 'ab_winner_after_hours' => 1]);
+        $tie = $workspace->broadcasts()->create(['no_goal' => true, ...$broadcast->only('channel', 'segment_id', 'template_id', 'channel_id', 'subject', 'body'), 'name' => 'Tie', 'status' => 'draft']);
+        $this->saveVariants($tie, $headers, [['weight' => 50], ['weight' => 50, 'subject' => 'Other']], 'opened', ['ab_test_percent' => 75, 'ab_winner_after_hours' => 1]);
         $this->post("/app/broadcasts/{$tie->id}/send", [], $headers);
+        // One more open on A: ahead, but no more than chance would give.
+        $tie->recipients()->with('message')->where('variant', 'A')->first()->message->update(['opened_at' => now(), 'human_opened_at' => now()]);
         $this->travel(2)->hours();
         $this->artisan('engage:tick')->assertSuccessful();
 
         $tie->refresh();
         $this->assertNull($tie->ab_winner);
         $this->assertNotNull($tie->ab_winner_auto_skipped_at);
-        $this->assertSame(8, $tie->recipients()->where('status', 'held')->count());
+        $this->assertSame(20, $tie->recipients()->where('status', 'held')->count());
 
         // A person can still send it.
         $this->post("/app/broadcasts/{$tie->id}/send-winner", ['variant' => 'B'], $headers)->assertSessionHasNoErrors();

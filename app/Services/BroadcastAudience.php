@@ -2,6 +2,7 @@
 
 namespace TriggerEngage\Server\Services;
 
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use TriggerEngage\Server\Engine\Channels\PushChannel;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Channel;
@@ -21,6 +22,65 @@ class BroadcastAudience
      * @return array{total: int, sendable: int, no_destination: int, suppressed: int, unsubscribed_from_topic: int}
      */
     public function estimate(Broadcast $broadcast): array
+    {
+        [$hasDestination, $suppressed] = $this->predicates($broadcast);
+
+        // One conditional-aggregation pass instead of four COUNTs — the index
+        // page calls this for every draft. no_destination and suppressed may
+        // overlap on the same person; only `sendable` is overlap-safe.
+        //
+        // toBase(): first() on the BelongsToMany would add the segment_person
+        // pivot columns beside these aggregates, which MySQL rejects under
+        // ONLY_FULL_GROUP_BY (its default). SQLite allows it, so only MySQL
+        // ever showed the error.
+        $row = $broadcast->segment->people()->toBase()->selectRaw(
+            'count(*) as total'
+            .", coalesce(sum(case when {$hasDestination} and not {$suppressed} then 1 else 0 end), 0) as sendable"
+            .", coalesce(sum(case when not {$hasDestination} then 1 else 0 end), 0) as no_destination"
+            .", coalesce(sum(case when {$suppressed} then 1 else 0 end), 0) as suppressed",
+            [$broadcast->channel, $broadcast->channel]
+        )->first();
+
+        $preview = [
+            'total' => (int) ($row->total ?? 0),
+            'sendable' => (int) ($row->sendable ?? 0),
+            'no_destination' => (int) ($row->no_destination ?? 0),
+            'suppressed' => (int) ($row->suppressed ?? 0),
+            'unsubscribed_from_topic' => 0,
+        ];
+
+        // A topic opt-out is checked by SendBroadcastRecipient after the channel
+        // suppression; two more counts, only for a broadcast that has a topic.
+        $topic = $broadcast->subscription_topic_id ? $broadcast->subscriptionTopic : null;
+        if ($topic) {
+            $subscriptions = app(Subscriptions::class);
+            $preview['unsubscribed_from_topic'] = $subscriptions
+                ->whereUnsubscribedFrom($broadcast->segment->people(), $topic)->count();
+            $preview['sendable'] = $this->sendable($broadcast)->count();
+        }
+
+        return $preview;
+    }
+
+    /** The segment's members this broadcast can actually reach. */
+    public function sendable(Broadcast $broadcast): BelongsToMany
+    {
+        [$hasDestination, $suppressed] = $this->predicates($broadcast);
+        $topic = $broadcast->subscription_topic_id ? $broadcast->subscriptionTopic : null;
+
+        return $broadcast->segment->people()
+            ->whereRaw($hasDestination)
+            ->whereRaw("not {$suppressed}", [$broadcast->channel])
+            ->when($topic, fn ($query) => $query->whereNot(fn ($query) => app(Subscriptions::class)->whereUnsubscribedFrom($query, $topic)));
+    }
+
+    /**
+     * SQL for "has somewhere to send to" and "is suppressed" (one binding: the
+     * channel).
+     *
+     * @return array{string, string}
+     */
+    protected function predicates(Broadcast $broadcast): array
     {
         // Destination predicates mirror SendBroadcastRecipient exactly — it
         // skips on blank($address), so '' must count as missing, and push
@@ -56,44 +116,6 @@ class BroadcastAudience
             .'select 1 from suppressions where suppressions.person_id = people.id'
             ." and suppressions.channel in (?, 'all')))";
 
-        // One conditional-aggregation pass instead of four COUNTs — the index
-        // page calls this for every draft. no_destination and suppressed may
-        // overlap on the same person; only `sendable` is overlap-safe.
-        //
-        // toBase(): first() on the BelongsToMany would add the segment_person
-        // pivot columns beside these aggregates, which MySQL rejects under
-        // ONLY_FULL_GROUP_BY (its default). SQLite allows it, so only MySQL
-        // ever showed the error.
-        $row = $broadcast->segment->people()->toBase()->selectRaw(
-            'count(*) as total'
-            .", coalesce(sum(case when {$hasDestination} and not {$suppressed} then 1 else 0 end), 0) as sendable"
-            .", coalesce(sum(case when not {$hasDestination} then 1 else 0 end), 0) as no_destination"
-            .", coalesce(sum(case when {$suppressed} then 1 else 0 end), 0) as suppressed",
-            [$broadcast->channel, $broadcast->channel]
-        )->first();
-
-        $preview = [
-            'total' => (int) ($row->total ?? 0),
-            'sendable' => (int) ($row->sendable ?? 0),
-            'no_destination' => (int) ($row->no_destination ?? 0),
-            'suppressed' => (int) ($row->suppressed ?? 0),
-            'unsubscribed_from_topic' => 0,
-        ];
-
-        // A topic opt-out is checked by SendBroadcastRecipient after the channel
-        // suppression; two more counts, only for a broadcast that has a topic.
-        $topic = $broadcast->subscription_topic_id ? $broadcast->subscriptionTopic : null;
-        if ($topic) {
-            $subscriptions = app(Subscriptions::class);
-            $preview['unsubscribed_from_topic'] = $subscriptions
-                ->whereUnsubscribedFrom($broadcast->segment->people(), $topic)->count();
-            $preview['sendable'] = $broadcast->segment->people()
-                ->whereRaw($hasDestination)
-                ->whereRaw("not {$suppressed}", [$broadcast->channel])
-                ->whereNot(fn ($query) => $subscriptions->whereUnsubscribedFrom($query, $topic))
-                ->count();
-        }
-
-        return $preview;
+        return [$hasDestination, $suppressed];
     }
 }

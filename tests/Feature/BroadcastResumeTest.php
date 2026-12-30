@@ -262,6 +262,7 @@ class BroadcastResumeTest extends TestCase
     protected function makeBroadcast(Workspace $workspace, string $status, $startedAt = null): Broadcast
     {
         return $workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'Town hall',
             'channel' => 'email',
             'segment_id' => $workspace->segments()->where('type', Segment::TYPE_ALL)->sole()->id,

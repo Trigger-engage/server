@@ -12,10 +12,13 @@ export function sendConfirmText(broadcast, verb = 'Send') {
     let split = '';
     if (versions >= 2) {
         split = broadcast.ab_test_percent
-            ? `${versions} versions go to a ${broadcast.ab_test_percent}% test group first. Everyone else waits for the winner. `
+            ? `${versions} versions go to a ${broadcast.ab_test_percent}% test group first. ${broadcast.steer_every_hours ? `Everyone else gets it in batches, every ${count(broadcast.steer_every_hours, 'hour')}.` : 'Everyone else waits for the winner.'} `
             : `It goes out as ${versions} versions, each to its share of the audience. `;
     }
-    const finality = split + "Sending starts immediately and can't be undone.";
+    const holdout = broadcast.holdout_percent ? `We'll leave out ${audience ? `about ${Math.max(1, Math.round(audience.sendable * broadcast.holdout_percent / 100)).toLocaleString()} of them` : `${broadcast.holdout_percent}%`} so you can compare. ` : '';
+    const finality = holdout + split + (broadcast.best_hour
+        ? "It goes out over the next 24 hours, at the time each person usually opens our messages. Once it has gone out, you can't take it back."
+        : "Sending starts immediately and can't be undone.");
 
     if (!audience) {
         return `${verb} “${broadcast.name}” to the current ${segmentName} audience? ${finality}`;
@@ -37,7 +40,7 @@ export function sendConfirmText(broadcast, verb = 'Send') {
         skippedSentence = ` ${skipped} will be skipped (${causes.join(', ')}).`;
     }
 
-    return `${verb} “${broadcast.name}” to ${audience.sendable} of ${audience.total} people in ${segmentName}?${skippedSentence} ${finality}`;
+    return `${verb} “${broadcast.name}” to ${audience.sendable.toLocaleString()} of the ${audience.total.toLocaleString()} people in ${segmentName}?${skippedSentence} ${finality}`;
 }
 
 const people = (n) => `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`;
@@ -62,4 +65,81 @@ export function unpauseConfirmText({ name, queued, held = 0 }) {
         return `Unpause “${name}”? The other ${people(held)} will get the winning version once it is picked.`;
     }
     return `Unpause “${name}”?`;
+}
+
+export const count = (n, one, many = `${one}s`) => `${(n ?? 0).toLocaleString()} ${n === 1 ? one : many}`;
+export const peopleText = people;
+
+// An amount in the currency's smallest unit (kobo, cents), as people write it.
+export function money(minor, currency = 'NGN') {
+    const whole = Math.round(minor) % 100 === 0;
+    return new Intl.NumberFormat('en-NG', { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }).format(minor / 100);
+}
+
+export function howLong(seconds) {
+    if (seconds < 90) return 'about a minute';
+    if (seconds < 5400) return `${Math.round(seconds / 60)} minutes`;
+    if (seconds < 172800) return count(Math.round(seconds / 3600), 'hour');
+    return count(Math.round(seconds / 86400), 'day');
+}
+
+export const hourName = (hour) => `${hour % 12 === 0 ? 12 : hour % 12}${hour < 12 ? 'am' : 'pm'}`;
+
+// Why a broadcast paused itself: what went wrong, then what to do about it.
+export function brakeText(reason, goal = null) {
+    const did = goal?.words?.did ?? 'did what you wanted';
+    return {
+        bounces: ['Too many emails were bouncing, so we paused it', 'More than 2% of these addresses don’t work. If we keep sending, Gmail and Yahoo may start putting all our emails in spam. Check where this list came from before you unpause it.'],
+        complaints: ['People were marking this as spam, so we paused it', 'Gmail starts blocking a sender when 3 in every 1,000 people do this. Read the message again, and check that these people asked to hear from us.'],
+        no_clicks: ['Nobody clicked anything, so we paused it', 'By now, some people should have clicked. The links may be broken. Send yourself a test and click every link.'],
+        worse_than_nothing: ['This message may be discouraging people, so we paused it', `The people we left out ${did} more often than the people who got it. Read it again before you send it to anyone else.`],
+    }[reason] ?? ['We paused this broadcast', 'Something looked wrong. Check the numbers below before you unpause it.'];
+}
+
+// What leaving people out told us. Null while there is nothing to say.
+export function liftText(lift, words) {
+    const goal = lift?.goal;
+    if (!goal) return null;
+    const { did, done } = words ?? { did: 'did it', done: 'done it' };
+    const left = people(lift.people.holdout);
+    if (goal.verdict === 'too_early') {
+        return {
+            title: lift.still_counting ? 'Too early to say if this message made a difference' : 'We can’t tell if this message made a difference',
+            body: lift.still_counting
+                ? `We left out ${left} to compare. Check again when more people have ${done}.`
+                : `We left out ${left}, but too few people ${did} in the two groups to compare them. Leave out more people next time.`,
+        };
+    }
+    if (goal.verdict === 'better') {
+        return {
+            title: `About ${people(goal.extra)} ${did} because of this message`,
+            body: `It could be as few as ${goal.extra_low.toLocaleString()} or as many as ${goal.extra_high.toLocaleString()}. Everyone else who ${did} would have done it anyway.`,
+        };
+    }
+    if (goal.verdict === 'worse') {
+        return {
+            title: `People who didn’t get this message ${did} more often than people who got it`,
+            body: 'The message may have discouraged people. Find out why before you send something like it again.',
+        };
+    }
+    return {
+        title: 'We can’t say this message made a difference',
+        body: 'The difference below could just be luck. To be sure, leave out more people next time.',
+    };
+}
+
+export function forecastBasis(forecast) {
+    const n = forecast.broadcasts;
+    return {
+        same_segment: `Based on the last ${count(n, 'broadcast')} to this segment.`,
+        same_channel: `Based on your last ${count(n, 'broadcast')} on this channel.`,
+        recent_messages: 'We don’t have many past broadcasts to check, so this is a rough guess.',
+    }[forecast.based_on];
+}
+
+export function sendingTime(minutes) {
+    if (minutes === null || minutes === undefined) return null;
+    if (minutes <= 1) return 'about a minute';
+    if (minutes < 90) return `about ${count(minutes, 'minute')}`;
+    return `about ${count(Math.round(minutes / 60), 'hour')}`;
 }

@@ -3,7 +3,6 @@
 namespace TriggerEngage\Server\Mcp\Tools\Drafts;
 
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use TriggerEngage\Server\Engine\EmailLayoutRenderer;
 use TriggerEngage\Server\Engine\TemplateRenderer;
 use TriggerEngage\Server\Mcp\Context;
@@ -12,13 +11,13 @@ use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Mcp\ToolError;
 use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsAbTests;
 use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsContent;
+use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsGoals;
 use TriggerEngage\Server\Models\Broadcast;
-use TriggerEngage\Server\Models\Event;
 use TriggerEngage\Server\Services\BroadcastAudience;
 
 class UpdateBroadcastDraft extends Tool
 {
-    use DraftsAbTests, DraftsContent;
+    use DraftsAbTests, DraftsContent, DraftsGoals;
 
     public function __construct(EmailLayoutRenderer $layouts, TemplateRenderer $renderer, protected BroadcastAudience $audience)
     {
@@ -43,7 +42,8 @@ class UpdateBroadcastDraft extends Tool
             .'Name only the fields that change. Only drafts can be edited: once a person sends one it is history. The '
             .'audience and channel stay as created, as in the dashboard\'s composer. '
             .'goal_event names an event that counts as success within goal_window_days (1, 3, 7, 14 or 30); with a '
-            .'goal, ab_test.leader_by can be converted.';
+            .'goal, ab_test.leader_by can be converted and holdout_percent can leave people out to compare with. '
+            .'Every broadcast needs a goal, or no_goal true, before it can be sent. See forecast_broadcast for what it will probably do.';
     }
 
     public function properties(): array
@@ -52,8 +52,7 @@ class UpdateBroadcastDraft extends Tool
             'broadcast_id' => ['type' => 'integer'],
             ...$this->contentProperties(creating: false),
             ...$this->abTestProperty(),
-            'goal_event' => ['type' => 'string', 'description' => 'Name of a tracked event that counts as success (see list_events). Empty string removes the goal.'],
-            'goal_window_days' => ['type' => 'integer', 'enum' => Broadcast::GOAL_WINDOWS],
+            ...$this->goalProperties(),
         ];
     }
 
@@ -68,8 +67,7 @@ class UpdateBroadcastDraft extends Tool
             'broadcast_id' => ['required', 'integer'],
             ...$this->contentRulesFor(creating: false),
             ...$this->abTestRules(),
-            'goal_event' => ['nullable', 'string', 'max:255'],
-            'goal_window_days' => ['nullable', 'integer', Rule::in(Broadcast::GOAL_WINDOWS)],
+            ...$this->goalRules(),
         ];
     }
 
@@ -89,7 +87,7 @@ class UpdateBroadcastDraft extends Tool
 
         $content = [
             ...$broadcast->only('name', 'subject', 'body', 'layout', 'preheader', 'from_name', 'from_address', 'settings'),
-            ...collect($arguments)->except(['broadcast_id', 'subscription_topic', 'ab_test', 'goal_event', 'goal_window_days'])->all(),
+            ...collect($arguments)->except(['broadcast_id', 'subscription_topic', 'ab_test', ...array_keys($this->goalProperties())])->all(),
             'channel' => $broadcast->channel,
         ];
 
@@ -97,7 +95,7 @@ class UpdateBroadcastDraft extends Tool
         // broken Liquid doesn't leave the content changed and the test not.
         $checked = $this->checkedContent($content, $context);
         $topicId = $this->topicId($arguments, $context, $broadcast->subscription_topic_id);
-        $goal = $this->goal($arguments, $broadcast, $context);
+        $goal = $this->plannedGoal($arguments, $broadcast, $context);
         $abTest = $this->plannedAbTest($arguments, $content, $broadcast->load('variants'), $context);
 
         $metric = $abTest !== null ? $abTest['metric'] : $broadcast->ab_metric;
@@ -118,38 +116,12 @@ class UpdateBroadcastDraft extends Tool
 
         return [
             'broadcast' => $broadcast->only('id', 'name', 'channel', 'status', 'subject'),
-            'goal' => $broadcast->refresh()->hasGoal() ? ['event' => $broadcast->goalEvent?->name, 'window_days' => $broadcast->goal_window_days] : null,
+            ...$this->goalSummary($broadcast->refresh(), $context),
             'changed' => $fields,
             'empty_in_preview' => $this->previewWarnings($content, $context),
             'audience_estimate' => $this->audience->estimate($broadcast->load('segment', 'channelConfiguration', 'subscriptionTopic')),
             'ab_test' => $this->abTestSummary($broadcast, $context),
             'url' => $context->url('broadcasts.edit', $broadcast),
         ];
-    }
-
-    /**
-     * The goal fields to store, from an event name. Absent keeps the goal; an
-     * empty string removes it.
-     *
-     * @return array<string, mixed>
-     */
-    protected function goal(array $arguments, Broadcast $broadcast, Context $context): array
-    {
-        if (! array_key_exists('goal_event', $arguments)) {
-            return array_key_exists('goal_window_days', $arguments) && $broadcast->goal_event_id
-                ? ['goal_window_days' => $arguments['goal_window_days']]
-                : [];
-        }
-
-        if (blank($arguments['goal_event'])) {
-            return ['goal_event_id' => null, 'goal_window_days' => null];
-        }
-
-        $event = Event::query()->where('workspace_id', $context->workspace->id)->where('name', $arguments['goal_event'])->first();
-        if (! $event) {
-            throw new ToolError("No tracked event called \"{$arguments['goal_event']}\". See list_events.");
-        }
-
-        return ['goal_event_id' => $event->id, 'goal_window_days' => $arguments['goal_window_days'] ?? $broadcast->goal_window_days ?? 7];
     }
 }

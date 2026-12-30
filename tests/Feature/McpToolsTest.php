@@ -65,6 +65,7 @@ class McpToolsTest extends TestCase
         $this->tobi = Person::create(['workspace_id' => $this->workspace->id, 'external_id' => 'user-7', 'email' => 'tobi@example.com', 'phone' => '+2348000000007', 'attributes' => ['plan' => 'free']]);
 
         $this->broadcast = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'November news',
             'channel' => 'email',
             'segment_id' => $this->workspace->segments()->where('type', Segment::TYPE_ALL)->value('id'),
@@ -277,11 +278,12 @@ class McpToolsTest extends TestCase
     {
         $report = $this->tool($this->key, 'get_broadcast', ['broadcast_id' => $this->broadcast->id]);
         $this->assertSame(1, $report['counts']['failed']);
-        $this->assertSame([['status' => 'failed', 'reason' => 'Mailbox t***@e***.com is full', 'people' => 1]], $report['reasons']);
+        $this->assertSame([['status' => 'failed', 'reason' => 'Mailbox … is full', 'people' => 1]], $report['reasons']);
         $this->assertSame('user-7', $report['problem_recipients'][0]['person']['external_id']);
         $this->assertNull($report['audience_estimate']);
 
         $draft = $this->workspace->broadcasts()->create([
+            'no_goal' => true,
             'name' => 'December news', 'channel' => 'email', 'status' => 'draft',
             'segment_id' => $this->broadcast->segment_id, 'template_id' => $this->template->id, 'channel_id' => $this->channel->id,
         ]);

@@ -12,6 +12,7 @@ use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\Person;
 use TriggerEngage\Server\Models\RunStep;
 use TriggerEngage\Server\Models\Template;
+use TriggerEngage\Server\Services\DeadAddresses;
 use TriggerEngage\Server\Services\EmailLinks;
 use TriggerEngage\Server\Services\EmailTracking;
 
@@ -22,6 +23,7 @@ class EmailChannel
         protected EmailLayoutRenderer $layouts,
         protected EmailTracking $tracking,
         protected EmailLinks $links,
+        protected DeadAddresses $dead,
     ) {}
 
     /**
@@ -112,6 +114,12 @@ class EmailChannel
             $message->update(['status' => 'sent', 'sent_at' => now()]);
         } catch (\Throwable $exception) {
             $message->update(['status' => 'failed', 'error' => $exception->getMessage()]);
+
+            // It would be refused every time, and each refusal counts against
+            // us with the provider.
+            if (DeadAddresses::refused($exception, $person->email)) {
+                rescue(fn () => $this->dead->remove($person->workspace_id, $person->email, 'invalid', now()));
+            }
         }
 
         return ['message' => $message->refresh(), 'warnings' => $warnings];

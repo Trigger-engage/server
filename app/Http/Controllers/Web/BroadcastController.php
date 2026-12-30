@@ -19,9 +19,17 @@ use TriggerEngage\Server\Models\BroadcastVariant;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Template;
 use TriggerEngage\Server\Services\BroadcastAudience;
+use TriggerEngage\Server\Services\BroadcastAudiences;
+use TriggerEngage\Server\Services\BroadcastForecast;
+use TriggerEngage\Server\Services\BroadcastInsights;
+use TriggerEngage\Server\Services\BroadcastLeague;
+use TriggerEngage\Server\Services\BroadcastOutcomes;
 use TriggerEngage\Server\Services\BroadcastSender;
+use TriggerEngage\Server\Services\BroadcastSettings;
+use TriggerEngage\Server\Services\BroadcastStats;
 use TriggerEngage\Server\Services\BroadcastTemplates;
 use TriggerEngage\Server\Services\BroadcastVariants;
+use TriggerEngage\Server\Support\EventWords;
 
 class BroadcastController extends Controller
 {
@@ -55,11 +63,13 @@ class BroadcastController extends Controller
                 'recipients as failed_count' => fn ($query) => $query->where('status', 'failed'),
                 'recipients as held_count' => fn ($query) => $query->where('status', 'held'),
                 'recipients as queued_count' => fn ($query) => $query->where('status', 'queued'),
-            ])->latest()->get()->map(fn (Broadcast $broadcast) => [
+                'recipients as holdout_count' => fn ($query) => $query->where('status', BroadcastRecipient::STATUS_HOLDOUT),
+            ])->latest()->get()->tap(fn ($broadcasts) => app(BroadcastStats::class)->freshen($broadcasts))->map(fn (Broadcast $broadcast) => [
                 ...$broadcast->toArray(),
                 // Drafts get a pre-send audience estimate so the send confirmation
                 // can say "sends to 3 of 8" BEFORE the surprise, not after it.
                 'audience' => $broadcast->status === 'draft' ? $this->audiencePreview($broadcast) : null,
+                'needs_goal' => $broadcast->status === 'draft' && $broadcast->hasInsightColumns() && ! $broadcast->goalIsSettled(),
             ]),
         ]);
     }
@@ -114,11 +124,23 @@ class BroadcastController extends Controller
                 'variants' => $broadcast->variants->map(fn ($variant) => $variant->only('key', 'weight', 'subject', 'preheader', 'body'))->values(),
                 'goal_event_id' => $broadcast->goal_event_id,
                 'goal_window_days' => $broadcast->goal_window_days ?? 7,
+                'no_goal' => (bool) $broadcast->no_goal,
+                'holdout_percent' => $broadcast->holdout_percent,
+                // As a datetime-local field takes it, on the workspace's clock.
+                'deadline_at' => $broadcast->deadline_at?->copy()->setTimezone($workspace->timezone ?: config('app.timezone'))->format('Y-m-d\TH:i'),
+                'rest_tired' => (bool) $broadcast->rest_tired,
+                'best_hour' => (bool) $broadcast->best_hour,
+                'steer_every_hours' => $broadcast->steer_every_hours,
                 // Recent rates for this channel, so the A/B panel can say how
                 // big a gap this audience can pick up before anyone sends.
                 'baselines' => $broadcast->isEditable() ? app(BroadcastVariants::class)->baselines($broadcast) : null,
             ],
-            'events' => $workspace->events()->orderBy('name')->get(['id', 'name']),
+            // Deferred: it reads every message this audience got lately, and
+            // the editor shouldn't wait for that. Reloaded after each save.
+            'forecast' => $broadcast->isEditable() && $broadcast->segment
+                ? Inertia::defer(fn () => app(BroadcastForecast::class)->for($broadcast))
+                : null,
+            'events' => $workspace->events()->orderBy('name')->get(['id', 'name'])->map(fn ($event) => [...$event->only('id', 'name'), 'words' => EventWords::for($event->name)]),
             'goalWindows' => Broadcast::GOAL_WINDOWS,
             'preview' => $this->renderPreview($broadcast->messageTemplate()),
             'defaultSettings' => $this->layouts->brandFor($workspace),
@@ -151,11 +173,15 @@ class BroadcastController extends Controller
             'ab_winner_after_hours' => ['nullable', 'integer', 'min:1', 'max:168'],
             'goal_event_id' => ['nullable', 'integer', Rule::exists('events', 'id')->where('workspace_id', $workspace->id)],
             'goal_window_days' => ['nullable', 'integer', Rule::in(Broadcast::GOAL_WINDOWS)],
+            // Instead of one winner: the rest go out in waves this many hours apart.
+            'steer_every_hours' => ['nullable', 'integer', 'min:1', 'max:72'],
+            ...BroadcastSettings::rules(),
         ]);
         $variants = $data['variants'] ?? null;
         $metric = $data['ab_metric'] ?? null;
         $testPercent = isset($data['ab_test_percent']) ? (int) $data['ab_test_percent'] : null;
         $winnerAfterHours = isset($data['ab_winner_after_hours']) ? (int) $data['ab_winner_after_hours'] : null;
+        $steerEveryHours = isset($data['steer_every_hours']) && $broadcast->hasInsightColumns() ? (int) $data['steer_every_hours'] : null;
         $goal = $request->has('goal_event_id') ? [
             'goal_event_id' => $data['goal_event_id'] ?? null,
             'goal_window_days' => filled($data['goal_event_id'] ?? null) ? ($data['goal_window_days'] ?? 7) : null,
@@ -163,6 +189,9 @@ class BroadcastController extends Controller
         if ($metric === 'converted' && $request->has('goal_event_id') && blank($goal['goal_event_id'])) {
             throw ValidationException::withMessages(['ab_metric' => 'Choose a goal first, or pick the leader by opens or clicks.']);
         }
+        $settings = app(BroadcastSettings::class)->changes([...array_diff_key($data, ['goal_event_id' => true]), ...$goal], $broadcast, $workspace->timezone ?: config('app.timezone'));
+        $data = array_diff_key($data, BroadcastSettings::rules());
+        unset($data['steer_every_hours']);
         unset($data['variants'], $data['ab_metric'], $data['ab_test_percent'], $data['ab_winner_after_hours'], $data['goal_event_id'], $data['goal_window_days']);
         $data['channel'] = $broadcast->channel;
         $this->validateLiquid($data);
@@ -170,9 +199,9 @@ class BroadcastController extends Controller
             $this->validateVariantLiquid($data, $variant, $index);
         }
 
-        $broadcast->update([...$this->normalizedContent($data, $workspace), ...$goal]);
+        $broadcast->update([...$this->normalizedContent($data, $workspace), ...$goal, ...$settings]);
         if ($variants !== null) {
-            app(BroadcastVariants::class)->sync($broadcast, $variants, $metric, $testPercent, $winnerAfterHours);
+            app(BroadcastVariants::class)->sync($broadcast, $variants, $metric, $testPercent, $winnerAfterHours, $steerEveryHours);
         }
 
         return back()->with('success', match (true) {
@@ -290,7 +319,9 @@ class BroadcastController extends Controller
         return Inertia::render('Broadcasts/Show', [
             'workspace' => $workspace->only('id', 'public_id', 'name', 'timezone'),
             'broadcast' => [
-                ...$broadcast->only(['id', 'name', 'channel', 'status', 'started_at', 'paused_at', 'completed_at']),
+                ...$broadcast->only(['id', 'name', 'channel', 'status', 'started_at', 'paused_at', 'completed_at', 'no_goal', 'brake_reason', 'braked_at', 'brakes_off', 'debrief', 'debriefed_at', 'deadline_at', 'best_hour']),
+                'tells_real_opens' => $broadcast->tellsRealOpensApart(),
+                'tested' => $broadcast->variants->count() >= 2,
                 'can_pause' => $broadcast->canBePaused(),
                 'segment' => $broadcast->segment?->only('id', 'name'),
                 'template' => $broadcast->template?->only('id', 'name'),
@@ -304,28 +335,21 @@ class BroadcastController extends Controller
                 // Pending without the one on its way out: who a pause keeps waiting.
                 'queued' => (int) ($counts['queued'] ?? 0),
                 'held' => (int) ($counts['held'] ?? 0),
+                'holdout' => (int) ($counts[BroadcastRecipient::STATUS_HOLDOUT] ?? 0),
                 'total' => (int) $counts->sum(),
             ],
+            // A dozen counts over every recipient. The page opens without
+            // waiting for them.
+            'insights' => $broadcast->hasInsightColumns() ? Inertia::defer(fn () => app(BroadcastInsights::class)->for($broadcast)) : null,
             'abTest' => app(BroadcastVariants::class)->results($broadcast->loadMissing('goalEvent')),
             'goal' => app(BroadcastVariants::class)->goal($broadcast),
             // One row per distinct outcome, so a crash that hit 200 people reads
-            // as one line, not 200. Totals int-cast (MySQL can stringify raw
-            // aggregates) and secondary-ordered so ties don't shuffle on reload.
-            'reasons' => $broadcast->recipients()
-                ->whereIn('status', ['skipped', 'failed'])
-                ->selectRaw('status, error, count(*) as total')
-                ->groupBy('status', 'error')
-                ->orderByDesc('total')->orderBy('status')->orderBy('error')
-                ->get()
-                ->map(fn ($reason) => [
-                    'status' => $reason->status,
-                    'error' => $reason->error,
-                    'total' => (int) $reason->total,
-                ]),
+            // as one line, not 200.
+            'reasons' => app(BroadcastOutcomes::class)->reasons($broadcast),
             'recipients' => $broadcast->recipients()
                 ->with('person:id,external_id,email,phone')
-                ->when(in_array($status, ['sent', 'skipped', 'failed', 'held'], true), fn ($query) => $query->where('status', $status))
-                ->orderByRaw("case status when 'failed' then 0 when 'skipped' then 1 when 'held' then 3 else 2 end")
+                ->when(in_array($status, ['sent', 'skipped', 'failed', 'held', BroadcastRecipient::STATUS_HOLDOUT], true), fn ($query) => $query->where('status', $status))
+                ->orderByRaw("case status when 'failed' then 0 when 'skipped' then 1 when 'held' then 3 when 'holdout' then 4 else 2 end")
                 ->orderBy('id')
                 ->paginate(50)->withQueryString()
                 ->through(fn (BroadcastRecipient $recipient) => [
@@ -334,6 +358,38 @@ class BroadcastController extends Controller
                 ]),
             'filters' => ['status' => $status],
         ]);
+    }
+
+    /** Every sent broadcast side by side, and what the good ones share. */
+    public function compare(Request $request, BroadcastLeague $league): Response
+    {
+        $workspace = $request->attributes->get('workspace');
+        $channel = in_array($request->query('channel'), ['email', 'sms', 'push'], true) ? $request->query('channel') : null;
+        $segment = $workspace->segments()->whereKey($request->integer('segment'))->first(['id', 'name']);
+
+        return Inertia::render('Broadcasts/Compare', [
+            'workspace' => $workspace->only('id', 'public_id', 'name', 'timezone'),
+            'filters' => ['channel' => $channel, 'segment' => $segment?->id],
+            'segments' => $workspace->segments()->whereHas('broadcasts', fn ($query) => $query->where('status', '!=', 'draft'))->orderBy('name')->get(['id', 'name']),
+            'league' => Inertia::defer(fn () => $league->for($workspace, $channel, $segment?->id)),
+        ]);
+    }
+
+    /** Save the people behind one number on the report as an audience. */
+    public function makeAudience(Request $request, Broadcast $broadcast, BroadcastAudiences $audiences): RedirectResponse
+    {
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($broadcast->workspace_id === $workspace->id, 404);
+        $data = $request->validate([
+            'result' => ['required', 'string', Rule::in(array_keys(BroadcastAudiences::RESULTS))],
+            'link' => ['nullable', 'string', 'regex:/^[0-9a-f]{40}$/'],
+        ]);
+
+        $segment = $audiences->save($broadcast, $data['result'], $data['link'] ?? null);
+        $people = $segment->people()->count();
+
+        return redirect()->route('engage.segments.show', $segment)
+            ->with('success', "Segment saved with {$people} ".str('person')->plural($people).'. The list will keep updating itself.');
     }
 
     /**

@@ -157,6 +157,7 @@ class PushOpensTest extends TestCase
 
         $this->post('/app/broadcasts', ['name' => 'December check-in', 'channel' => 'push', 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $channel->id], $this->headers);
         $broadcast = Broadcast::query()->latest('id')->firstOrFail();
+        $broadcast->update(['no_goal' => true]);
         $this->put("/app/broadcasts/{$broadcast->id}", [
             'channel' => 'push', 'name' => $broadcast->name, 'subject' => $broadcast->subject, 'body' => $broadcast->body,
             'variants' => [['weight' => 50], ['weight' => 50, 'subject' => 'A minute for you?']],

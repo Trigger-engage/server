@@ -3,6 +3,7 @@
 namespace TriggerEngage\Server\Mcp\Support;
 
 use Illuminate\Support\Collection;
+use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Event;
 use TriggerEngage\Server\Models\Segment;
@@ -213,9 +214,18 @@ class GraphDescriber
                 'group' => '('.$this->rules($condition).')',
                 'segment' => (($condition['in'] ?? true) === false ? 'not in' : 'in').' segment '.$this->segmentName($condition['segment_id'] ?? null),
                 'event' => $this->eventRule($condition),
+                'broadcast' => $this->broadcastRule($condition),
                 default => $this->condition([...$condition, 'field' => 'person.'.($condition['field'] ?? '?')]),
             };
         })->implode($joiner);
+    }
+
+    protected function broadcastRule(array $condition): string
+    {
+        $name = Broadcast::query()->where('workspace_id', $this->workspace->id)->whereKey($condition['broadcast_id'] ?? 0)->value('name');
+
+        return str_replace('_', ' ', (string) ($condition['result'] ?? 'received')).' broadcast '.($name !== null ? '"'.$name.'"' : ($condition['broadcast_id'] ?? '?').' (not found)')
+            .(filled($condition['link'] ?? null) ? ' (one link in it)' : '');
     }
 
     protected function eventRule(array $condition): string

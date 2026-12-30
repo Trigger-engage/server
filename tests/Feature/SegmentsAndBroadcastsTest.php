@@ -53,6 +53,7 @@ class SegmentsAndBroadcastsTest extends TestCase
         ], $headers)->assertRedirect();
 
         $broadcast = $workspace->broadcasts()->sole();
+        $broadcast->update(['no_goal' => true]);
         $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers)->assertRedirect();
 
         $this->assertSame(2, $broadcast->recipients()->count());
@@ -189,6 +190,7 @@ class SegmentsAndBroadcastsTest extends TestCase
 
         $this->post('/app/broadcasts', ['name' => 'Newsletter', 'channel' => 'email', 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $channel->id], $headers)->assertRedirect();
         $broadcast = $workspace->broadcasts()->sole();
+        $broadcast->update(['no_goal' => true]);
         $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers)->assertRedirect();
 
         $this->assertSame('completed', $broadcast->refresh()->status);
@@ -213,6 +215,7 @@ class SegmentsAndBroadcastsTest extends TestCase
 
         $response = $this->post('/app/broadcasts', ['name' => 'July update', 'channel' => 'email', 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $channel->id], $headers);
         $broadcast = $workspace->broadcasts()->sole();
+        $broadcast->update(['no_goal' => true]);
 
         $response->assertRedirect("/app/broadcasts/{$broadcast->id}/edit");
         $this->assertSame('Template subject', $broadcast->subject);
@@ -231,6 +234,7 @@ class SegmentsAndBroadcastsTest extends TestCase
         $channel = $this->makeLogEmailChannel($workspace);
         $this->post('/app/broadcasts', ['name' => 'July update', 'channel' => 'email', 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $channel->id], $headers);
         $broadcast = $workspace->broadcasts()->sole();
+        $broadcast->update(['no_goal' => true]);
 
         $this->get("/app/broadcasts/{$broadcast->id}/edit", $headers)
             ->assertOk()
@@ -257,6 +261,7 @@ class SegmentsAndBroadcastsTest extends TestCase
         $channel = $this->makeLogEmailChannel($workspace);
         $this->post('/app/broadcasts', ['name' => 'July update', 'channel' => 'email', 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $channel->id], $headers);
         $broadcast = $workspace->broadcasts()->sole();
+        $broadcast->update(['no_goal' => true]);
 
         $this->put("/app/broadcasts/{$broadcast->id}", [
             'channel' => 'sms', // must be ignored — the broadcast keeps its own channel
@@ -291,6 +296,7 @@ class SegmentsAndBroadcastsTest extends TestCase
         $channel = $this->makeLogEmailChannel($workspace);
         $this->post('/app/broadcasts', ['name' => 'July update', 'channel' => 'email', 'segment_id' => $segment->id, 'template_id' => $template->id, 'channel_id' => $channel->id], $headers);
         $broadcast = $workspace->broadcasts()->sole();
+        $broadcast->update(['no_goal' => true]);
         $this->post("/app/broadcasts/{$broadcast->id}/send", [], $headers)->assertRedirect();
 
         $this->put("/app/broadcasts/{$broadcast->id}", [

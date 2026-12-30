@@ -33,7 +33,7 @@ class PreviewSegment extends Tool
             .'an invalid rule comes back as an error saying what to fix. Rule shape: {"match":"all"|"any","conditions":[ '
             .'{"kind":"attribute","field":"plan","operator":"equals","value":"premium"}, '
             .'{"kind":"event","event_id":5,"performed":true,"within_days":30,"count_operator":"gte","count":3}, '
-            .'{"kind":"segment","segment_id":9,"in":false}, {"kind":"group","match":"any","conditions":[...]} ]}. '
+            .'{"kind":"segment","segment_id":9,"in":false}, {"kind":"broadcast","broadcast_id":6,"result":"clicked"}, {"kind":"group","match":"any","conditions":[...]} ]}. '
             .'Attribute operators: '.implode(', ', SegmentRuleQuery::OPERATORS).'. Groups nest '.SegmentRuleQuery::MAX_DEPTH.' levels deep.';
     }
 

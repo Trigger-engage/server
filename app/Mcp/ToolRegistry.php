@@ -6,12 +6,15 @@ use TriggerEngage\Server\Mcp\Tools\Analytics\GetAnalytics;
 use TriggerEngage\Server\Mcp\Tools\Analytics\GetPushOpens;
 use TriggerEngage\Server\Mcp\Tools\Automations\GetAutomation;
 use TriggerEngage\Server\Mcp\Tools\Automations\ListAutomations;
+use TriggerEngage\Server\Mcp\Tools\Broadcasts\CompareBroadcasts;
+use TriggerEngage\Server\Mcp\Tools\Broadcasts\ForecastBroadcast;
 use TriggerEngage\Server\Mcp\Tools\Broadcasts\GetBroadcast;
 use TriggerEngage\Server\Mcp\Tools\Broadcasts\ListBroadcasts;
 use TriggerEngage\Server\Mcp\Tools\Diagnostics\DiagnoseDelivery;
 use TriggerEngage\Server\Mcp\Tools\Drafts\CreateAutomationDraft;
 use TriggerEngage\Server\Mcp\Tools\Drafts\CreateBroadcastDraft;
 use TriggerEngage\Server\Mcp\Tools\Drafts\CreateSegment;
+use TriggerEngage\Server\Mcp\Tools\Drafts\CreateSegmentFromBroadcast;
 use TriggerEngage\Server\Mcp\Tools\Drafts\CreateTemplate;
 use TriggerEngage\Server\Mcp\Tools\Drafts\DiscardAutomationDraft;
 use TriggerEngage\Server\Mcp\Tools\Drafts\DuplicateTemplate;
@@ -74,6 +77,8 @@ class ToolRegistry
         GetMessage::class,
         ListBroadcasts::class,
         GetBroadcast::class,
+        CompareBroadcasts::class,
+        ForecastBroadcast::class,
         GetAnalytics::class,
         GetPushOpens::class,
         DiagnoseDelivery::class,
@@ -84,6 +89,7 @@ class ToolRegistry
         DuplicateTemplate::class,
         CreateSegment::class,
         UpdateSegment::class,
+        CreateSegmentFromBroadcast::class,
         CreateBroadcastDraft::class,
         UpdateBroadcastDraft::class,
         CreateAutomationDraft::class,
