@@ -76,4 +76,13 @@ class Workspace extends Model
     {
         return $this->hasMany(SubscriptionTopic::class);
     }
+
+    /**
+     * An hour of the day read from a stored time (the app's timezone), as it
+     * is for the people in this workspace.
+     */
+    public function localHour(int $hour): int
+    {
+        return (int) now()->setTime($hour, 0)->setTimezone($this->timezone ?: config('app.timezone'))->format('G');
+    }
 }

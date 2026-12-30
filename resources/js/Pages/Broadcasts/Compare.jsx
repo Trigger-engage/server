@@ -38,7 +38,7 @@ function League({ league }) {
 
 function lessonText({ channel, kind, value, rate, rest_rate: rest }) {
     const what = {
-        sender: `${CHANNELS[channel]} from ${value}`,
+        sender: `Messages from “${value}”`,
         time: { morning: 'Morning sends (5am to 11am)', afternoon: 'Afternoon sends (12pm to 4pm)', evening: 'Evening sends (5pm to 10pm)' }[value],
         weekend: 'Weekend sends',
         subject: { question: 'Subjects that ask a question', name: 'Subjects with the person’s name', number: 'Subjects with a number', short: 'Short subjects' }[value],
@@ -57,6 +57,7 @@ function Lessons({ lessons, compared }) {
                 <span className={`mt-0.5 shrink-0 rounded-full px-2 py-0.5 text-xs ${lesson.better ? 'bg-emerald-400/10 text-emerald-300' : 'bg-amber-400/10 text-amber-200'}`}>{lesson.better ? 'Better' : 'Worse'}</span>
                 <span>{lessonText(lesson)} <span className="text-xs text-slate-400">From {count(lesson.broadcasts, 'broadcast')}</span></span>
             </li>)}</ul>}
+        {lessons.length > 1 && <p className="mt-4 text-xs leading-5 text-slate-400">Some of these may be the same broadcasts counted twice, like one person who always sends in the evening. Run an A/B test to be sure.</p>}
     </section>;
 }
 

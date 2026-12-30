@@ -76,13 +76,13 @@ class BroadcastDebrief
         if ($broadcast->hasGoal()) {
             $goal = $this->variants->goal($broadcast);
             $open = $goal['closes_at'] && now()->lt($goal['closes_at']);
-            $lines[] = ($goal['converted'] === 0 ? 'Nobody has done ' : $this->people($goal['converted']).' did ')."{$goal['event']} within {$goal['window_days']} days of getting it"
+            $lines[] = ($goal['converted'] === 0 ? 'Nobody has done ' : $this->people($goal['converted']).' did ')."{$this->event($goal['event'])} within {$goal['window_days']} days of getting it"
                 .($goal['converted'] > 0 ? " ({$this->rate($goal['conversion_rate'])})" : '').'.'
                 .($open ? ' Still counting until '.now()->parse($goal['closes_at'])->format('j M').'.' : '');
 
             $unfinished = $this->clickedWithoutGoal($broadcast);
             if ($unfinished > 0) {
-                $next[] = $this->people($unfinished)." clicked but didn't do {$goal['event']}. Open the report and make them an audience.";
+                $next[] = $this->people($unfinished)." clicked but didn't do {$this->event($goal['event'])}. Open the report and make them an audience.";
             }
         }
 
@@ -99,7 +99,7 @@ class BroadcastDebrief
         }
 
         foreach (array_slice($report['money'], 0, 3) as $money) {
-            $lines[] = self::money($money['amount'], $money['currency'])." came in as {$money['event']} from {$this->people($money['people'])} who got it.";
+            $lines[] = self::money($money['amount'], $money['currency'])." came in as {$this->event($money['event'])} from {$this->people($money['people'])} who got it.";
         }
 
         $results = $this->variants->results($broadcast);
@@ -149,6 +149,12 @@ class BroadcastDebrief
     protected function people(int $count): string
     {
         return $count === 1 ? '1 person' : number_format($count).' people';
+    }
+
+    /** An event's name as words: `appointment_booked` is "appointment booked". */
+    protected function event(string $name): string
+    {
+        return '"'.trim(str_replace(['_', '-', '.'], ' ', $name)).'"';
     }
 
     protected function rate(int|float|null $rate): string

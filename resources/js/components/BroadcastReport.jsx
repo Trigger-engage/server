@@ -102,6 +102,9 @@ function Bar({ label, value, share, muted = false }) {
     </div>;
 }
 
+// An average to the nearest naira or dollar: kobo would only look precise.
+const average = (minor, currency) => money(Math.round(minor / 100) * 100, currency);
+
 function Money({ rows, days, lift }) {
     if (!rows?.length) return null;
     return <section className={`${panelClass} mt-6`}>
@@ -114,7 +117,7 @@ function Money({ rows, days, lift }) {
                     <div className="text-2xl font-semibold text-slate-100">{money(row.amount, row.currency)}</div>
                     <div className="mt-1 break-all font-mono text-xs text-slate-400">{row.event}</div>
                     <div className="mt-2 text-xs text-slate-400">{count(row.times, 'payment')} from {peopleText(row.people)}</div>
-                    {compared && <div className="mt-2 border-t border-white/10 pt-2 text-xs leading-5 text-slate-300">{money(compared.sent_each, row.currency)} for each person who got it, {money(compared.holdout_each, row.currency)} for each person left out</div>}
+                    {compared && <div className="mt-2 border-t border-white/10 pt-2 text-xs leading-5 text-slate-300">{average(compared.sent_each, row.currency)} for each person who got it, {average(compared.holdout_each, row.currency)} for each person left out</div>}
                 </div>;
             })}
         </div>
@@ -128,7 +131,7 @@ function Links({ broadcast, links }) {
     return <section className={panelClass}>
         <h2 className="font-semibold">Clicks on each link</h2>
         {links.length === 0
-            ? <p className="mt-3 text-sm text-slate-400">No clicks yet. We count them per link from now on, so older broadcasts won’t show any here.</p>
+            ? <p className="mt-3 text-sm text-slate-400">{broadcast.tells_real_opens ? 'Nobody has clicked a link yet.' : 'This broadcast went out before we started counting clicks on each link.'}</p>
             : <div className="mt-4 space-y-4">
                 {links.map((link) => <div key={link.key}>
                     <Bar label={<span className="break-all font-mono">{link.url.replace(/^https?:\/\//, '')}</span>} value={peopleText(link.people)} share={link.people / top} />

@@ -382,7 +382,7 @@ class BroadcastControlTest extends TestCase
         $this->artisan('engage:tick')->assertSuccessful();
         $debrief = $broadcast->refresh()->debrief;
         $this->assertSame('10 people got it and 4 clicked (40%).', $debrief['headline']);
-        $this->assertStringContainsString('1 person did session_booked', implode(' ', $debrief['lines']));
+        $this->assertStringContainsString('1 person did "session booked"', implode(' ', $debrief['lines']));
         $this->assertStringContainsString('3 people clicked but', implode(' ', $debrief['next']));
         Bus::assertDispatchedTimes(BroadcastDebriefed::class, 1);
 

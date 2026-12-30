@@ -170,7 +170,9 @@ class BroadcastForecast
         }
 
         $metric = $broadcast->abMetric();
-        $tested = $this->variants->testGroupSize($broadcast, $reach);
+        // A send that steers itself keeps learning from every wave, so in the end
+        // everyone is part of the test.
+        $tested = $broadcast->isSteered() ? $reach : $this->variants->testGroupSize($broadcast, $reach);
         $smallest = (int) floor($tested * $broadcast->variants->min('weight') / max(1, $broadcast->variants->sum('weight')));
         $base = $this->variants->baselines($broadcast)[$metric] ?? null;
 

@@ -192,7 +192,7 @@ class BroadcastInsights
             'opens' => $total,
             'median_seconds' => max(0, $median),
             'within' => collect(array_values(self::TIMING))->map(fn (string $label, int $index) => ['label' => $label, 'people' => (int) $row->{"within_{$index}"}, 'rate' => round($row->{"within_{$index}"} / $total * 100, 1)])->all(),
-            'hours' => array_map(fn (int $hour) => (int) ($hours[$hour] ?? 0), range(0, 23)),
+            'hours' => $this->byLocalHour($broadcast, $hours->all()),
             'deadline' => $deadline,
         ];
     }
@@ -224,6 +224,20 @@ class BroadcastInsights
         }
 
         return $groups;
+    }
+
+    /**
+     * @param  array<int, int|string>  $hours  opens by hour, in the timezone times are stored in
+     * @return array<int, int> 24 of them, in the workspace's own timezone
+     */
+    protected function byLocalHour(Broadcast $broadcast, array $hours): array
+    {
+        $local = array_fill(0, 24, 0);
+        foreach ($hours as $hour => $total) {
+            $local[$broadcast->workspace->localHour((int) $hour)] += (int) $total;
+        }
+
+        return $local;
     }
 
     /** Events by the people it was sent to, within some hours of a moment of their own. */

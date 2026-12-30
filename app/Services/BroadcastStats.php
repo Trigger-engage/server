@@ -42,6 +42,8 @@ class BroadcastStats
         $currency = $money->groupBy('currency')->map(fn (Collection $rows) => $rows->sum('times'))->sortDesc()->keys()->first();
         $money = $money->where('currency', $currency);
 
+        $startedAt = $broadcast->started_at->copy()->setTimezone($broadcast->workspace->timezone ?: config('app.timezone'));
+
         // Quietly: reading a report is not an edit, so it must not look like one.
         Broadcast::withoutTimestamps(fn () => $broadcast->forceFill([
             'stats' => [
@@ -52,8 +54,8 @@ class BroadcastStats
                 'money_event' => $money->sortByDesc('amount')->first()['event'] ?? null,
                 'subject' => $content->subject,
                 'sender' => $content->from_name ?: $content->from_address,
-                'hour' => (int) $broadcast->started_at->format('G'),
-                'weekday' => (int) $broadcast->started_at->format('N'),
+                'hour' => (int) $startedAt->format('G'),
+                'weekday' => (int) $startedAt->format('N'),
             ],
             'stats_at' => now(),
         ])->save());

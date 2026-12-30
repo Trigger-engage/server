@@ -92,7 +92,7 @@ function Forecast({ forecast, channel, dirty }) {
         <p className="mt-1 text-sm text-slate-400">{forecastBasis(forecast)}{dirty && ' Save your changes to update these numbers.'}</p>
         <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-4">
             <Guess label="Will get it" value={forecast.reach.toLocaleString()} hint={leftOut(forecast)} />
-            {expected.opened && <Guess label={channel === 'push' ? 'Will tap' : 'Will open'} value={range(expected.opened)} />}
+            {expected.opened && <Guess label={channel === 'push' ? 'Will tap' : 'Will open'} value={range(expected.opened)} hint={channel === 'email' ? 'Counts opens by mail apps too' : null} />}
             {channel !== 'push' && expected.clicked && <Guess label="Will click" value={range(expected.clicked)} />}
             {expected.unsubscribed && <Guess label="Will unsubscribe" value={range(expected.unsubscribed)} />}
         </div>

@@ -251,6 +251,8 @@ class BroadcastInsightsTest extends TestCase
         $this->assertSame([3, 40 * 60], [$timing['opens'], $timing['median_seconds']]);
         $this->assertSame([1, 2, 2, 2, 3, 3], array_column($timing['within'], 'people'));
         $this->assertSame([4 => 1, 8 => 2], array_filter($timing['hours']));
+        $this->workspace->update(['timezone' => 'Africa/Lagos']);
+        $this->assertSame([5 => 1, 9 => 2], array_filter($this->insights($broadcast)['timing']['hours']), 'An hour later in Lagos.');
         $this->assertSame([true, 2, 1], [$timing['deadline']['passed'], $timing['deadline']['opened'], $timing['deadline']['late']]);
     }
 

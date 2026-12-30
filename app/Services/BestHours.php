@@ -49,13 +49,13 @@ class BestHours
         return $best;
     }
 
-    /** @return array{hour: int, opens: int}|null */
+    /** @return array{hour: int, opens: int}|null the hour as it is in the workspace's own timezone */
     public function forPerson(Person $person): ?array
     {
         $hour = $this->forPeople($person->workspace_id, [$person->id])[$person->id] ?? null;
 
         return $hour === null ? null : [
-            'hour' => $hour,
+            'hour' => $person->workspace->localHour($hour),
             'opens' => $this->opens($person->workspace_id)->where('person_id', $person->id)->count(),
         ];
     }
