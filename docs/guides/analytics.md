@@ -82,7 +82,8 @@ webhook URL to the ZeptoMail Mail Agent (the Channels page shows it) and email
 moves from *sent* to *delivered* or *bounced*. An event is matched to its
 message by ZeptoMail's request id, or the first time by recipient and subject.
 Events for mail Trigger Engage did not send, such as the host app's own
-password resets, are noted and left alone.
+password resets, are noted and left alone. A hard bounce is the exception: it
+[takes that address off email](subscriptions.md#dead-addresses-come-off-by-themselves).
 
 ## Notes
 

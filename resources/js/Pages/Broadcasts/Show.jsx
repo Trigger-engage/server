@@ -25,6 +25,11 @@ function reasonLabel(error, channel) {
     return typeof known === 'string' ? known : (known[channel] ?? Object.values(known)[0]);
 }
 
+function removedText({ removed, total }) {
+    if (removed === total) return total === 1 ? 'This address doesn’t exist, so we’ve stopped emailing it.' : 'These addresses don’t exist, so we’ve stopped emailing them.';
+    return `We’ve stopped emailing ${removed.toLocaleString()} of them.`;
+}
+
 export default function Show({ workspace, broadcast, counts, abTest = null, goal = null, reasons, recipients, filters, insights }) {
     const { errors, emailHold } = usePage().props;
     // Email is held while its links would not open for the reader; the note at the top of the page says why.
@@ -141,6 +146,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                             <StatusBadge status={reason.status} />
                             <div>
                                 <p className="max-w-xl break-words text-sm text-slate-200">{label ?? reason.plain ?? 'Something went wrong during delivery'}</p>
+                                {broadcast.channel === 'email' && reason.removed > 0 && <p className="mt-1 text-xs text-slate-400">{removedText(reason)}</p>}
                                 {!label && reason.error && reason.error !== reason.plain && <details className="mt-1 max-w-xl text-xs text-slate-400"><summary className="cursor-pointer hover:text-slate-200">Full error</summary><p className="mt-1 break-words font-mono">{reason.error}</p></details>}
                             </div>
                         </div>

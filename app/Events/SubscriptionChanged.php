@@ -18,7 +18,8 @@ class SubscriptionChanged
     /**
      * @param  'topic'|'channel'  $scope
      * @param  string  $target  the topic key, or email | sms | push
-     * @param  string  $source  preference_center | unsubscribe_link | one_click | api | dashboard
+     * @param  string  $source  preference_center | unsubscribe_link | one_click | api | dashboard, or for email
+     *                          bounce | invalid (the address doesn't work) and new_address (they have another one)
      */
     public function __construct(
         public Person $person,

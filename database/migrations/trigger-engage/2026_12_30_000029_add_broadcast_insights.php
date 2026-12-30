@@ -11,6 +11,9 @@ use Illuminate\Support\Facades\Schema;
  * ones a mail app makes, replies, complaints, the people left out to compare
  * against, and what the broadcast was set up, forecast and stopped to do.
  *
+ * And for taking dead addresses off the list: which address it was about, and
+ * when someone said an address is fine after all.
+ *
  * Each column is added only where it is missing, so a run that was cut off
  * can be repeated.
  */
@@ -21,6 +24,8 @@ return new class extends Migration
         'messages' => ['human_opened_at', 'replied_at', 'complained_at'],
         'broadcast_recipients' => ['traits', 'send_after'],
         'events' => ['carries_money'],
+        'suppressions' => ['address'],
+        'people' => ['email_ok_at'],
         'broadcasts' => [
             'no_goal', 'holdout_percent', 'deadline_at', 'rest_tired', 'best_hour',
             'steer_every_hours', 'steer_waves',
@@ -48,6 +53,14 @@ return new class extends Migration
 
         $this->add('events', [
             'carries_money' => fn (Blueprint $table) => $table->boolean('carries_money')->default(false),
+        ]);
+
+        $this->add('suppressions', [
+            'address' => fn (Blueprint $table) => $table->string('address')->nullable(),
+        ]);
+
+        $this->add('people', [
+            'email_ok_at' => fn (Blueprint $table) => $table->timestamp('email_ok_at')->nullable(),
         ]);
 
         $this->add('broadcasts', [

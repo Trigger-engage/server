@@ -911,3 +911,19 @@ Added 2026-12-30.
 - **After upgrading:** migrate, then `php artisan engage:replay-receipts --dry-run` and again without
   the flag to put past receipts on the right messages.
 - Tests: `BroadcastInsightsTest`, `BroadcastControlTest`, `BroadcastSafeguardsTest`. Guide: `docs/guides/broadcast-reports.md`.
+
+## Dead email addresses come off the list by themselves (v0.2.0)
+
+Added 2026-12-30.
+
+- **An address comes off email** when an email to it bounces for good (`bounce`) or the provider refuses
+  it because it isn't a real address (`invalid`). Before this a refused address stayed on and failed again
+  on every send. Soft bounces, spam or policy blocks and provider outages take nobody off.
+- A hard bounce counts even when the host app sent that email, and everyone with the address comes off.
+- **A new address brings email back.** An unsubscribe or a spam complaint is never lifted or overwritten.
+- **Subscriptions** shows how many are off for this and links to them. It warns when 1,000 or more emails
+  went out in 90 days and no bounce was reported.
+- `engage:replay-receipts` also takes off the addresses that were dead before this. `--dry-run` says how
+  many, and whether any hard bounce has ever been reported.
+- New columns, in the same migration as broadcast reports: `suppressions.address`, `people.email_ok_at`.
+- Tests: `DeadAddressTest`. Guide: `docs/guides/subscriptions.md`.

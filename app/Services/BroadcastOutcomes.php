@@ -3,6 +3,7 @@
 namespace TriggerEngage\Server\Services;
 
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use TriggerEngage\Server\Models\Broadcast;
@@ -145,15 +146,21 @@ class BroadcastOutcomes
     /**
      * Why people were skipped or failed, one row per reason.
      *
-     * @return Collection<int, array{status: string, error: string|null, plain: string|null, total: int}>
+     * @return Collection<int, array{status: string, error: string|null, plain: string|null, removed: int, total: int}>
      */
     public function reasons(Broadcast $broadcast): Collection
     {
         return FailureReason::group(
             $broadcast->recipients()->toBase()
-                ->whereIn('status', ['skipped', 'failed'])
-                ->selectRaw('status, error, count(*) as total')
-                ->groupBy('status', 'error')
+                ->leftJoin('suppressions', fn (JoinClause $join) => $join
+                    ->on('suppressions.person_id', 'broadcast_recipients.person_id')
+                    ->where('suppressions.workspace_id', $broadcast->workspace_id)
+                    ->where('suppressions.channel', 'email')
+                    ->where('suppressions.reason', 'invalid')
+                    ->where('broadcast_recipients.status', 'failed'))
+                ->whereIn('broadcast_recipients.status', ['skipped', 'failed'])
+                ->selectRaw('broadcast_recipients.status, broadcast_recipients.error, count(*) as total, count(suppressions.person_id) as removed')
+                ->groupBy('broadcast_recipients.status', 'broadcast_recipients.error')
                 ->cursor()
         );
     }

@@ -122,8 +122,10 @@ report counts, and how it decides, is in [Broadcast reports](guides/broadcast-re
 
 ## Suppression & unsubscribe
 
-A person can be suppressed per channel (unsubscribe, bounce, complaint, manual). Suppressed
-people are skipped on send, with the skip recorded on the run step. Every email carries a
+A person can be suppressed per channel (unsubscribe, bounce, invalid, complaint, manual). Suppressed
+people are skipped on send, with the skip recorded on the run step. An address that bounces for good,
+or that the provider says isn't real, is
+[suppressed automatically](guides/subscriptions.md#dead-addresses-come-off-by-themselves). Every email carries a
 signed unsubscribe link.
 
 ## Analytics

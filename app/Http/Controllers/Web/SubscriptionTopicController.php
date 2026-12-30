@@ -9,8 +9,12 @@ use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use TriggerEngage\Server\Http\Controllers\Controller;
+use TriggerEngage\Server\Models\Message;
 use TriggerEngage\Server\Models\Person;
 use TriggerEngage\Server\Models\SubscriptionTopic;
+use TriggerEngage\Server\Models\Suppression;
+use TriggerEngage\Server\Models\Workspace;
+use TriggerEngage\Server\Services\DeadAddresses;
 use TriggerEngage\Server\Services\Subscriptions;
 
 class SubscriptionTopicController extends Controller
@@ -36,7 +40,33 @@ class SubscriptionTopicController extends Controller
                 $channel => $workspace->people()->where(fn ($query) => $query->whereNotNull('unsubscribed_at')
                     ->orWhereHas('suppressions', fn ($rows) => $rows->whereIn('channel', [$channel, 'all'])))->count(),
             ]),
+            'dead_addresses' => $this->deadAddresses($workspace),
         ]);
+    }
+
+    /**
+     * Who came off email because their address doesn't work. A provider that
+     * reports no bounce out of a thousand emails is not set up to report them,
+     * and then nobody ever comes off.
+     *
+     * @return array{total: int, recent: int, unreported: ?int}
+     */
+    protected function deadAddresses(Workspace $workspace): array
+    {
+        $dead = fn () => Suppression::query()->where('workspace_id', $workspace->id)
+            ->where('channel', 'email')->whereIn('reason', DeadAddresses::REASONS);
+        $emails = fn () => Message::query()->where('workspace_id', $workspace->id)
+            ->where('channel', 'email')->where('sent_at', '>=', now()->subDays(90));
+        $sent = $emails()->count();
+        $reported = $sent < 1000
+            || $emails()->whereNotNull('bounced_at')->exists()
+            || $dead()->where('reason', 'bounce')->where('created_at', '>=', now()->subDays(90))->exists();
+
+        return [
+            'total' => $dead()->count(),
+            'recent' => $dead()->where('created_at', '>=', now()->subDays(30))->count(),
+            'unreported' => $reported ? null : $sent,
+        ];
     }
 
     public function store(Request $request): RedirectResponse

@@ -24,12 +24,13 @@ class FailureReason
             // "request_id":"…", request-id: …, trace_id=…
             '/(["\']?(?:request|trace|message|correlation|transaction)[_\- ]?id["\']?\s*[:=]\s*)(["\'])[^"\']*\2/i',
             '/((?:request|trace|message|correlation|transaction)[_\- ]?id\s*[:=]\s*)[\w.\-@<>]+/i',
+            '/(?<=^Email ")[^"]*(?=" does not comply)/',
             '/[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+/',
             '/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i',
             '/\b(?=[\w\-]*\d)(?=[\w\-]*[a-z])[\w\-]{20,}\b/i',
             '/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+\-]\d{2}:?\d{2})?/',
             '/\s+/',
-        ], ['$1$2…$2', '$1…', '…', '…', '…', '…', ' '], $error));
+        ], ['$1$2…$2', '$1…', '…', '…', '…', '…', '…', ' '], $error));
     }
 
     /**
@@ -56,10 +57,12 @@ class FailureReason
     }
 
     /**
-     * Rows of {status, error, total} as one row per reason, biggest first.
+     * Rows of {status, error, total, removed} as one row per reason, biggest
+     * first. `removed` is how many of them no longer get email because their
+     * address isn't a real one.
      *
      * @param  iterable<object>  $rows
-     * @return Collection<int, array{status: string, error: string|null, plain: string|null, total: int}>
+     * @return Collection<int, array{status: string, error: string|null, plain: string|null, removed: int, total: int}>
      */
     public static function group(iterable $rows): Collection
     {
@@ -67,8 +70,9 @@ class FailureReason
         foreach ($rows as $row) {
             $error = self::normalize($row->error);
             $key = $row->status.'|'.$error;
-            $groups[$key] ??= ['status' => $row->status, 'error' => $error, 'plain' => self::plain($row->error), 'total' => 0];
+            $groups[$key] ??= ['status' => $row->status, 'error' => $error, 'plain' => self::plain($row->error), 'removed' => 0, 'total' => 0];
             $groups[$key]['total'] += (int) $row->total;
+            $groups[$key]['removed'] += (int) ($row->removed ?? 0);
         }
 
         return collect(array_values($groups))

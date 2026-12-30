@@ -43,8 +43,45 @@ Emails also carry `List-Unsubscribe` and `List-Unsubscribe-Post` headers, so Gma
 Apple Mail show their own Unsubscribe button (RFC 8058 one-click). It stops the message's topic,
 or the channel when there is none.
 
-A bounce or a spam complaint can't be lifted from a public page. Your team can resubscribe the
+A dead address or a spam complaint can't be lifted from a public page. Your team can resubscribe the
 address from the person page after a warning.
+
+## Dead addresses come off by themselves
+
+| What happened | Reason | Comes off |
+|---|---|---|
+| The email bounced for good: the mailbox or domain doesn't exist | `bounce` | On the first bounce |
+| The provider refused to send because it isn't a real address | `invalid` | On the first refusal |
+| The mailbox is full or the server is busy (a soft bounce) | | No, it may work next time |
+| The email was turned away because of us: spam, policy, reputation, relaying | | No |
+| The provider was down or over its limit | | No |
+
+- Only email stops. SMS and push carry on.
+- Everyone in the workspace with that address comes off, not only the person that email was for.
+- A hard bounce counts even when the host app sent the email itself through the same ZeptoMail Mail
+  Agent, such as "Confirm your email". Trigger Engage only stops its own emails. The host app still
+  sends its own.
+- **A new address brings email back.** When the person's `email` changes, a `bounce` or `invalid` is
+  lifted. An unsubscribe or a spam complaint never is.
+- Someone who unsubscribed keeps that reason if their address bounces later.
+- When your team resubscribes a dead address, older bounces can't take it off again. A new one can.
+
+Each removal fires `SubscriptionChanged` with the source `bounce` or `invalid`, and `new_address` when
+email comes back.
+
+The **Subscriptions** page shows how many people are off for this and who they are. It also warns you
+when 1,000 or more emails went out in 90 days and no bounce was reported, which usually means **hard
+bounce** isn't ticked on the ZeptoMail webhook.
+
+To take off the addresses that were already dead before this existed:
+
+```bash
+php artisan engage:replay-receipts --dry-run
+php artisan engage:replay-receipts
+```
+
+The first only counts. Neither takes off an address that has had an email delivered or opened since it
+failed.
 
 ## The API
 

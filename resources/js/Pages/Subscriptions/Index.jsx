@@ -9,7 +9,7 @@ function slug(value) {
     return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 64);
 }
 
-export default function Index({ workspace, topics, people_count: peopleCount, unsubscribed_channels: unsubscribedChannels }) {
+export default function Index({ workspace, topics, people_count: peopleCount, unsubscribed_channels: unsubscribedChannels, dead_addresses: dead }) {
     const [editing, setEditing] = useState(null);
 
     return <Layout title="Subscriptions" workspace={workspace}>
@@ -26,6 +26,8 @@ export default function Index({ workspace, topics, people_count: peopleCount, un
                 </div>)}
             </div>
         </section>
+
+        <DeadAddresses dead={dead} />
 
         <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(320px,.8fr)]">
             <section className={panelClass}>
@@ -45,6 +47,25 @@ export default function Index({ workspace, topics, people_count: peopleCount, un
             </section>
         </div>
     </Layout>;
+}
+
+function howMany({ total, recent }) {
+    if (recent < total) return `${recent.toLocaleString()} of them`;
+    return total === 1 ? 'them' : total === 2 ? 'both of them' : 'all of them';
+}
+
+function DeadAddresses({ dead }) {
+    return <section className={`${panelClass} mt-6`}>
+        <h2 className="font-semibold">Email addresses that don’t work</h2>
+        <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-400">When an email can’t get to someone because their address is wrong or closed, we stop emailing them. If they change it to one that works, their emails start again.</p>
+        <p className="mt-4 text-sm text-slate-200">{dead.total === 0
+            ? 'We haven’t had to stop emailing anybody because of this.'
+            : <><span className="text-2xl font-bold">{dead.total.toLocaleString()}</span> {dead.total === 1 ? 'person doesn’t' : 'people don’t'} get our emails because of this.{dead.recent > 0 && ` We stopped emailing ${howMany(dead)} in the last 30 days.`}</>}</p>
+        {dead.total > 0 && <Link href={engagePath('people?email=dead')} className="mt-2 inline-block text-sm font-medium text-emerald-300 hover:text-emerald-200">See who they are →</Link>}
+        {dead.unreported !== null && <p className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-sm leading-6 text-amber-100">
+            We sent {dead.unreported.toLocaleString()} emails in the last 90 days, and your email provider hasn’t reported a single one that bounced. That’s hard to believe. Log in to your email provider, open the webhook settings and check that “hard bounce” is ticked.
+        </p>}
+    </section>;
 }
 
 function TopicRow({ topic, onEdit }) {

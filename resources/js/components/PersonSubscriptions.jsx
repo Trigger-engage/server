@@ -3,10 +3,11 @@ import { panelClass } from './Layout';
 import { engagePath } from '../lib/engagePath';
 
 const CHANNEL_LABELS = { email: 'emails', sms: 'text messages', push: 'push notifications' };
-const REASONS = { unsubscribe: 'Unsubscribed', manual: 'Unsubscribed by your team', bounce: 'Address bounced', complaint: 'Reported as spam' };
+const REASONS = { unsubscribe: 'Unsubscribed', manual: 'Unsubscribed by your team', bounce: 'The emails we sent to this address bounced', invalid: 'This isn’t a real email address', complaint: 'Reported as spam' };
+const DEAD = ['bounce', 'invalid'];
 
 // The person's channel and topic subscriptions, each with a switch. Lifting a
-// bounce or a spam complaint asks first: those protect the sender reputation.
+// dead address or a spam complaint asks first: those protect the sender reputation.
 export default function PersonSubscriptions({ person, subscriptions }) {
     const change = (scope, target, subscribed, warning) => {
         if (warning && !window.confirm(warning)) return;
@@ -20,7 +21,7 @@ export default function PersonSubscriptions({ person, subscriptions }) {
         </div>
         <ul className="mt-4 divide-y divide-white/[0.07] text-sm">
             {Object.entries(subscriptions.channels).map(([channel, state]) => {
-                const risky = ['bounce', 'complaint'].includes(state.reason);
+                const risky = [...DEAD, 'complaint'].includes(state.reason);
                 return <li key={channel} className="flex items-center justify-between gap-3 py-3">
                     <span>
                         <span className="text-slate-200">All {CHANNEL_LABELS[channel]}</span>
@@ -30,7 +31,9 @@ export default function PersonSubscriptions({ person, subscriptions }) {
                     </span>
                     <Toggle on={state.subscribed} label={`${state.subscribed ? 'Unsubscribe from' : 'Resubscribe to'} all ${CHANNEL_LABELS[channel]}`}
                         onClick={() => change('channel', channel, !state.subscribed, !state.subscribed && risky
-                            ? `This ${channel} address is suppressed because it ${state.reason === 'bounce' ? 'bounced' : 'was reported as spam'}. Sending to it again can hurt delivery for everyone. Resubscribe anyway?`
+                            ? DEAD.includes(state.reason)
+                                ? 'We stopped emailing this address because our emails were not getting delivered. If you’re sure it works now, we can start again. If the next one fails too, we’ll stop again. Should we start?'
+                                : `This ${channel} address is suppressed because it was reported as spam. Sending to it again can hurt delivery for everyone. Resubscribe anyway?`
                             : null)} />
                 </li>;
             })}

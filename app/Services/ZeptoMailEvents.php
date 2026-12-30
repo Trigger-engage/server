@@ -22,26 +22,34 @@ use TriggerEngage\Server\Models\WebhookEvent;
  * for the same email go straight to it.
  *
  * The same Mail Agent often carries the host app's own email too. Events for
- * mail Trigger Engage did not send are recorded as unmatched and left alone.
+ * mail Trigger Engage did not send are recorded as unmatched and left alone,
+ * except a hard bounce: a dead address is dead whoever wrote to it.
  */
 class ZeptoMailEvents
 {
+    public function __construct(protected DeadAddresses $dead) {}
+
     /**
      * $block is false when the receipt has already blocked the person once:
-     * somebody may have unblocked them since, and that has to stand.
+     * somebody may have unblocked them since, and that has to stand. $remove
+     * is false when the caller takes dead addresses off the list itself.
      *
      * @return array{matched: int, unmatched: int}
      */
-    public function apply(WebhookEvent $event, bool $block = true): array
+    public function apply(WebhookEvent $event, bool $block = true, bool $remove = true): array
     {
         $payload = $event->payload ?? [];
-        $names = strtolower(implode(' ', Arr::wrap($payload['event_name'] ?? [])));
+        $names = $this->names($event);
         $channel = Channel::query()->find($event->channel_id);
         $counts = ['matched' => 0, 'unmatched' => 0];
 
         foreach ($this->list($payload['event_message'] ?? []) as $entry) {
             $kind = $this->kind($names, $entry);
             $message = $kind && $channel ? $this->find($channel, $entry) : null;
+
+            if ($block && $remove && $channel && $kind === 'bounced') {
+                $this->removeAddress($channel, $entry, $event, $message);
+            }
 
             if (! $message) {
                 $counts['unmatched']++;
@@ -86,6 +94,73 @@ class ZeptoMailEvents
             ->unique()
             ->values()
             ->all();
+    }
+
+    /**
+     * The addresses a stored webhook says are dead, and when it said so.
+     *
+     * @return array<int, array{address: string, at: CarbonInterface}>
+     */
+    public function deadAddresses(WebhookEvent $event): array
+    {
+        $names = $this->names($event);
+
+        return collect($this->list($event->payload['event_message'] ?? []))
+            ->filter(fn ($entry) => is_array($entry) && $this->kind($names, $entry) === 'bounced' && $this->isTheAddress($entry))
+            ->map(fn (array $entry) => ['address' => (string) $this->bouncedAddress($entry), 'at' => $this->happenedAt($entry, $event)])
+            ->filter(fn (array $dead) => $dead['address'] !== '')
+            ->values()
+            ->all();
+    }
+
+    public function isHardBounce(WebhookEvent $event): bool
+    {
+        $names = $this->names($event);
+
+        return collect($this->list($event->payload['event_message'] ?? []))
+            ->contains(fn ($entry) => is_array($entry) && $this->kind($names, $entry) === 'bounced');
+    }
+
+    protected function removeAddress(Channel $channel, array $entry, WebhookEvent $event, ?Message $message): void
+    {
+        $address = $this->bouncedAddress($entry) ?? $message?->to_address;
+
+        if (filled($address) && $this->isTheAddress($entry)) {
+            $this->dead->remove($channel->workspace_id, $address, 'bounce', $this->happenedAt($entry, $event, $message));
+        }
+    }
+
+    /** Whether this bounce is about the address, or about us. */
+    protected function isTheAddress(array $entry): bool
+    {
+        return DeadAddresses::isTheAddress(collect($this->details($entry))
+            ->map(fn (array $details) => ($details['reason'] ?? '').' '.($details['diagnostic_message'] ?? ''))
+            ->implode(' '));
+    }
+
+    /** An email can have several recipients, and the bounce names the one it is about. */
+    protected function bouncedAddress(array $entry): ?string
+    {
+        $info = is_array($entry['email_info'] ?? null) ? $entry['email_info'] : [];
+        $named = collect($this->details($entry))->pluck('bounced_recipient')->push($info['bounced_recipient'] ?? null)
+            ->first(fn ($address) => is_string($address) && str_contains($address, '@'));
+
+        return $named ? strtolower(trim($named)) : $this->recipient($info);
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    protected function details(array $entry): array
+    {
+        return collect($this->list($entry['event_data'] ?? []))
+            ->flatMap(fn ($data) => is_array($data) ? $this->list($data['details'] ?? []) : [])
+            ->filter(fn ($details) => is_array($details))
+            ->values()
+            ->all();
+    }
+
+    protected function names(WebhookEvent $event): string
+    {
+        return strtolower(implode(' ', Arr::wrap($event->payload['event_name'] ?? [])));
     }
 
     /** delivered, opened, clicked, bounced, soft_bounce, complaint or null. */
@@ -148,11 +223,11 @@ class ZeptoMailEvents
         // reported us as spam still getting email. A replayed receipt can be
         // weeks old, and the person may have a new address by now: only the
         // one it was about is blocked.
-        if ($block && in_array($kind, ['bounced', 'complaint'], true) && $message->person
+        if ($block && $kind === 'complaint' && $message->person
             && strcasecmp(trim((string) $message->person->email), trim((string) $message->to_address)) === 0) {
             $message->person->suppressions()->updateOrCreate(
                 ['workspace_id' => $message->workspace_id, 'channel' => 'email'],
-                ['reason' => $kind === 'bounced' ? 'bounce' : 'complaint']
+                ['reason' => 'complaint']
             );
         }
 
@@ -223,14 +298,12 @@ class ZeptoMailEvents
      * When it happened, as ZeptoMail tells it, or when the receipt reached us.
      * Never before the email went out and never in the future.
      */
-    protected function happenedAt(array $entry, WebhookEvent $event, Message $message): CarbonInterface
+    protected function happenedAt(array $entry, WebhookEvent $event, ?Message $message = null): CarbonInterface
     {
-        $data = $this->list($entry['event_data'] ?? []);
-        $details = $this->list(is_array($data[0] ?? null) ? ($data[0]['details'] ?? []) : []);
-        $at = $this->time(is_array($details[0] ?? null) ? ($details[0]['time'] ?? null) : null)
+        $at = $this->time($this->details($entry)[0]['time'] ?? null)
             ?? CarbonImmutable::instance($event->created_at ?? now());
 
-        if ($message->sent_at && $at->lt($message->sent_at)) {
+        if ($message?->sent_at && $at->lt($message->sent_at)) {
             return CarbonImmutable::instance($message->sent_at);
         }
 
