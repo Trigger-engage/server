@@ -113,8 +113,8 @@ A broadcast can test 2–4 versions of its message.
    brand, sender, channel and audience are shared by every version.
 3. Set each version's **weight** and choose how the leader is picked: **open rate** (the default
    for email and push), **click rate** (the default for SMS), or **goal conversions** (the default
-   once the broadcast has a goal, see below). Open rates run high because Apple Mail opens
-   emails on its own, so the panel says so when open rate is picked.
+   once the broadcast has a goal, see below). Opens made by Apple Mail and by scanners are left
+   out where they can be told apart, but clicks or a goal say more.
 4. Read the size hint under the versions. It estimates the smallest gap this audience can
    reliably detect (95% confidence, 80% power), from the workspace's own rate for the channel
    over the last 90 days, or a typical rate when there are fewer than 200 recent sends.
@@ -125,9 +125,10 @@ A broadcast can test 2–4 versions of its message.
 ### Goals
 
 Any broadcast, tested or not, can have a **goal**: a tracked event that counts as success when
-a recipient does it within 1, 3, 7, 14 or 30 days of the send starting, for example
-`session_booked` within 7 days. The window runs from when the broadcast started sending, the
-same moment for every version. The delivery report counts conversions out of messages sent, per
+a recipient does it within 1, 3, 7, 14 or 30 days of getting it, for example
+`session_booked` within 7 days. Each person's window runs from when it was sent to them, so
+someone reached on the second day gets as long as someone reached in the first minute. A
+broadcast can't be sent until it has a goal or **No goal** is chosen. The delivery report counts conversions out of messages sent, per
 version under a test, or as one line for an untested broadcast. A conversion isn't exclusive: someone who
 books inside the windows of two broadcasts counts for both.
 
@@ -199,9 +200,13 @@ rates. The report says which version went to the rest and when.
 
 **Sending the winner automatically.** Tick **Send the leader automatically after** and set the
 hours (1–168). `engage:tick` sends the leading version once that many hours have passed since
-the broadcast started and the test group has finished. If no version is ahead at that point
-(no opens or clicks yet, or a tie), nothing is sent on its own: the report says so and the
-choice is left to you.
+the broadcast started and the test group has finished, if it has **clearly won** (95% confidence,
+the report's own verdict). If none has, nothing is sent on its own: the report says so,
+`BroadcastNeedsAttention` fires, and the choice is left to you.
+
+**Sending in batches.** The third choice sends to the waiting people bit by bit, with more of each
+batch getting the version that is doing better. See
+[Broadcast reports](broadcast-reports.md#sending-in-batches).
 
 **Pausing.** Press **Pause** next to the send button to stop the winner going out on its own.
 The held people get nothing while the broadcast is paused, and you can't send the winner by hand

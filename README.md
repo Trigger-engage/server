@@ -112,6 +112,10 @@ broadcast list. **Unpause** carries on with the people it hadn't reached, so nob
 twice. Messages already sent can't be called back, and one on its way to the provider when
 you press Pause still goes.
 
+The report says what came of it: opens by people rather than mail apps, clicks on each link,
+the goal, money, replies, unsubscribes, and what people left out of the send did without it. See
+[Broadcast reports](docs/guides/broadcast-reports.md).
+
 ## Person properties
 
 Every person has Customer.io-style custom properties stored as typed JSON: strings,

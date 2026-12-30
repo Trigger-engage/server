@@ -6,7 +6,7 @@ import { engagePath } from '../lib/engagePath';
 
 const percent = (value) => (value === null || value === undefined ? null : `${value}%`);
 
-/** Save the people behind a number as an audience that keeps itself up to date. */
+/** Save the people behind a number as a segment that keeps itself up to date. */
 function AudienceButton({ broadcast, result, link = null, children, className }) {
     const [saving, setSaving] = useState(false);
     const save = () => router.post(engagePath(`broadcasts/${broadcast.id}/audience`), { result, link }, {
@@ -51,12 +51,12 @@ function Totals({ broadcast, insights, goal }) {
 
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">What people did</h2>
-        <p className="mt-1 text-xs text-slate-400">Everyone we sent it to, whichever version they got. The percentages are out of all the messages we sent.</p>
+        <p className="mt-1 text-xs text-slate-400">This is everyone we sent it to{broadcast.tested && ', no matter which version they got'}. The percentages are out of all the messages we sent.</p>
         <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 xl:grid-cols-5">
             {email && <Tile label="Delivered" value={totals.delivered} rate={totals.delivery_rate} hint={totals.delivered === 0 && totals.sent > 0 ? 'No delivery reports yet' : null} />}
             {email && totals.real_opened !== null
                 ? <Tile label="People who opened it" value={totals.real_opened} rate={totals.real_open_rate} hint={automatic > 0 ? `Another ${automatic.toLocaleString()} were opened by the mail app, not the person` : null} />
-                : <Tile label={push ? 'Tapped' : 'Opened'} value={totals.opened} rate={totals.open_rate} hint={email ? 'Includes emails that mail apps open by themselves' : null} />}
+                : <Tile label={push ? 'Tapped' : 'Opened'} value={totals.opened} rate={totals.open_rate} hint={email ? 'Some of these were opened by the mail app, not the person' : null} />}
             {!push && <Tile label="Clicked" value={totals.clicked} rate={totals.click_rate} hint={expectedText(expected.clicked)} tone={expected.clicked?.verdict} />}
             {goal && <Tile label={goal.words.title} value={totals.converted} rate={totals.conversion_rate} hint={`Within ${count(goal.window_days, 'day')} of getting it`} />}
             {email && <Tile label="Replied" value={totals.replied} rate={totals.replied > 0 ? totals.reply_rate : null} />}
@@ -117,7 +117,7 @@ function Money({ rows, days, lift }) {
                     <div className="text-2xl font-semibold text-slate-100">{money(row.amount, row.currency)}</div>
                     <div className="mt-1 break-words text-sm text-slate-300">{row.words.title}</div>
                     <div className="mt-2 text-xs text-slate-400">{count(row.times, 'payment')} from {peopleText(row.people)}</div>
-                    {compared && <div className="mt-2 border-t border-white/10 pt-2 text-xs leading-5 text-slate-300">On average, people who got it paid {average(compared.sent_each, row.currency)} each. People left out paid {average(compared.holdout_each, row.currency)} each.</div>}
+                    {compared && <div className="mt-2 border-t border-white/10 pt-2 text-xs leading-5 text-slate-300">On average, people who got it paid {average(compared.sent_each, row.currency)} each. The people we left out paid {average(compared.holdout_each, row.currency)} each.</div>}
                 </div>;
             })}
         </div>
@@ -136,8 +136,8 @@ function Links({ broadcast, links }) {
                 {links.map((link) => <div key={link.key}>
                     <Bar label={<span className="break-all font-mono">{link.url.replace(/^https?:\/\//, '')}</span>} value={peopleText(link.people)} share={link.people / top} />
                     <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-                        <span>{count(link.clicks, 'click')}{link.automatic > 0 && `, and ${link.automatic.toLocaleString()} by email security scanners`}</span>
-                        {link.people > 0 && <AudienceButton broadcast={broadcast} result="clicked" link={link.key}>Save these people as an audience</AudienceButton>}
+                        <span>{count(link.clicks, 'click')}{link.automatic > 0 && `. Another ${link.automatic.toLocaleString()} came from email security checks, not people.`}</span>
+                        {link.people > 0 && <AudienceButton broadcast={broadcast} result="clicked" link={link.key}>Save these people as a segment</AudienceButton>}
                     </div>
                 </div>)}
             </div>}
@@ -149,9 +149,9 @@ function AfterClick({ after }) {
     return <section className={panelClass}>
         <h2 className="font-semibold">What they did after clicking</h2>
         {after.events.length === 0
-            ? <p className="mt-3 text-sm leading-6 text-slate-400">{after.people === 0 ? 'Nobody has clicked yet.' : `${peopleText(after.people)} clicked, but we didn’t see them do anything in the next ${after.hours} hours. They may have done it on a page that is not connected to Trigger Engage. If so, it won’t show here.`}</p>
+            ? <p className="mt-3 text-sm leading-6 text-slate-400">{after.people === 0 ? 'Nobody has clicked yet.' : `${peopleText(after.people)} clicked, but we didn’t see them do anything in the next ${after.hours} hours. If they did something on a page that is not connected to Trigger Engage, it won’t show here.`}</p>
             : <>
-                <p className="mt-1 text-xs text-slate-400">In the {after.hours} hours after they clicked. {peopleText(after.people)} clicked.</p>
+                <p className="mt-1 text-xs text-slate-400">{peopleText(after.people)} clicked. This is what they did in the next {after.hours} hours.</p>
                 <div className="mt-4 space-y-4">{after.events.map((event) => <Bar key={event.event} label={event.words.title} value={`${peopleText(event.people)} · ${event.rate}%`} share={event.people / top} />)}</div>
             </>}
     </section>;
@@ -163,7 +163,7 @@ function Timing({ timing, broadcast }) {
     const deadline = timing.deadline;
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">When people {verb}</h2>
-        <p className="mt-1 text-sm text-slate-400">Half of the people who {verb} it did so within {howLong(timing.median_seconds)}.</p>
+        <p className="mt-1 text-sm text-slate-400">Out of the people who {verb} it, half {verb} it within {howLong(timing.median_seconds)}.</p>
         {deadline && <p className={`mt-3 rounded-lg border p-3 text-sm leading-6 ${deadline.late > 0 ? 'border-amber-400/30 bg-amber-400/5 text-amber-100' : 'border-white/10 bg-white/[0.03] text-slate-300'}`}>
             {deadline.passed
                 ? `${peopleText(deadline.opened)}${deadline.opened_rate !== null ? ` (${deadline.opened_rate}%)` : ''} ${verb} it before the deadline, and ${deadline.clicked.toLocaleString()} clicked in time.`
@@ -248,7 +248,7 @@ function NextAudiences({ broadcast, totals, goal }) {
     if (choices.length === 0) return null;
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">Who do you want to message next?</h2>
-        <p className="mt-1 text-sm text-slate-400">Save any of these groups as an audience. The list keeps updating itself.</p>
+        <p className="mt-1 text-sm text-slate-400">Save any of these groups as a segment. The list keeps updating itself.</p>
         <div className="mt-4 flex flex-wrap gap-3">{choices.map(([result, label]) => <AudienceButton key={result} broadcast={broadcast} result={result} className={secondaryButtonClass}>{label}</AudienceButton>)}</div>
     </section>;
 }

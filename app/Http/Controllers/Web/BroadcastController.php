@@ -321,6 +321,7 @@ class BroadcastController extends Controller
             'broadcast' => [
                 ...$broadcast->only(['id', 'name', 'channel', 'status', 'started_at', 'paused_at', 'completed_at', 'no_goal', 'brake_reason', 'braked_at', 'brakes_off', 'debrief', 'debriefed_at', 'deadline_at', 'best_hour']),
                 'tells_real_opens' => $broadcast->tellsRealOpensApart(),
+                'tested' => $broadcast->variants->count() >= 2,
                 'can_pause' => $broadcast->canBePaused(),
                 'segment' => $broadcast->segment?->only('id', 'name'),
                 'template' => $broadcast->template?->only('id', 'name'),
@@ -388,7 +389,7 @@ class BroadcastController extends Controller
         $people = $segment->people()->count();
 
         return redirect()->route('engage.segments.show', $segment)
-            ->with('success', "Audience saved with {$people} ".str('person')->plural($people).'. The list will keep updating itself.');
+            ->with('success', "Segment saved with {$people} ".str('person')->plural($people).'. The list will keep updating itself.');
     }
 
     /**

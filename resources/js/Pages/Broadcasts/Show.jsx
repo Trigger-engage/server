@@ -93,7 +93,7 @@ export default function Show({ workspace, broadcast, counts, abTest = null, goal
                 <div>
                     <p className="text-sm font-medium text-amber-100">{braked ? braked[0] : 'This broadcast is paused'}</p>
                     {braked && <p className="mt-1 text-sm leading-6 text-slate-200">{braked[1]}</p>}
-                    <p className="mt-1 text-xs leading-5 text-slate-300">{pausedText({ queued: counts.queued, held: counts.held })}{braked && ' After that, we won’t pause it by itself again, even if the problem is still there.'}</p>
+                    <p className="mt-1 text-xs leading-5 text-slate-300">{pausedText({ queued: counts.queued, held: counts.held })}{braked && ' After that, we won’t pause it again, even if the problem is still there.'}</p>
                 </div>
                 <button type="button" onClick={unpause} disabled={changing} className={`${buttonClass} shrink-0`}>Unpause</button>
             </div>}
@@ -318,17 +318,17 @@ function WinnerSend({ abTest, group, broadcast, error, onPause, pausing }) {
     if (paused) {
         timing = "This broadcast is paused, so they won't get anything for now. Unpause it before you send the winner.";
     } else if (group.auto_skipped_at) {
-        timing = `No version had clearly won when the ${group.auto_after_hours}-hour wait ended, so nothing went out on its own. Pick the version they get.`;
+        timing = `No version had clearly won when the ${group.auto_after_hours}-hour wait ended, so we didn't send anything. Choose the version they get.`;
     } else if (group.steer_every_hours) {
         timing = group.next_wave_at
-            ? `More of them get it at ${when(group.next_wave_at)}, and the version doing better goes to more people each time. You can send one version to everyone left now.`
-            : 'We send to more of them bit by bit, and the version doing better goes to more people each time.';
+            ? `The next batch goes out at ${when(group.next_wave_at)}. Each time, more people get the version that is doing better. If you don't want to wait, you can send one version to all of them now.`
+            : "We send it one batch at a time. Each time, more people get the version that is doing better. If you don't want to wait, you can send one version to all of them now.";
     } else if (group.auto_due_at) {
         timing = `If a version has clearly won by ${when(group.auto_due_at)}, it goes to them then. You can send one sooner.`;
     }
 
     return <div className="mt-4 rounded-lg border border-sky-400/30 bg-sky-400/5 p-4">
-        <p className="text-sm font-medium text-sky-100">{people(group.held)} {group.held === 1 ? 'is' : 'are'} {group.steer_every_hours ? 'still to get it' : 'waiting for the winner'}</p>
+        <p className="text-sm font-medium text-sky-100">{people(group.held)} {group.steer_every_hours ? `${group.held === 1 ? "hasn't" : "haven't"} got it yet` : `${group.held === 1 ? 'is' : 'are'} waiting for the winner`}</p>
         <p className="mt-1 text-xs leading-5 text-slate-400">{!group.steer_every_hours && "They weren't in the test group. "}{timing}</p>
         <Waves waves={group.waves} when={when} />
         {!paused && <div className="mt-3 flex flex-wrap items-center gap-3">

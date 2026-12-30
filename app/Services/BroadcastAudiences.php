@@ -124,7 +124,7 @@ class BroadcastAudiences
     protected function rule(Broadcast $broadcast, string $result, ?string $link): array
     {
         if (in_array($result, self::NEEDS_GOAL, true) && ! $broadcast->hasGoal()) {
-            throw ValidationException::withMessages(['result' => 'This broadcast had no goal, so nobody can be picked by it.']);
+            throw ValidationException::withMessages(['result' => 'This broadcast had no goal, so we can\'t make this list.']);
         }
 
         return ['match' => 'all', 'conditions' => [['kind' => 'broadcast', 'broadcast_id' => $broadcast->id, 'result' => $result, 'link' => $link]]];

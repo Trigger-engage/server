@@ -12,7 +12,7 @@ function Results({broadcast}){
     const figures=[
         [push?'tapped':'opened',stats.real_opened??stats.opened,stats.real_open_rate??stats.open_rate],
         !push&&['clicked',stats.clicked,stats.click_rate],
-        broadcast.goal_event_id&&['did the goal',stats.converted,stats.conversion_rate],
+        broadcast.goal_event_id&&['reached the goal',stats.converted,stats.conversion_rate],
         stats.unsubscribed>0&&['unsubscribed',stats.unsubscribed,stats.unsubscribe_rate],
         stats.complained>0&&['marked it as spam',stats.complained,stats.complaint_rate],
     ].filter(Boolean);

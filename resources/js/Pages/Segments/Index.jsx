@@ -15,7 +15,7 @@ const freshSegment = (segmentOptions) => ({ kind: 'segment', segment_id: segment
 const freshBroadcast = (broadcasts) => ({ kind: 'broadcast', broadcast_id: broadcasts[0]?.id ?? '', result: 'received', link: null });
 const BROADCAST_RESULTS = {
     received: 'got', opened: 'opened', not_opened: "didn't open", clicked: 'clicked', opened_not_clicked: "opened but didn't click",
-    clicked_no_goal: "clicked but didn't reach the goal of", goal: 'reached the goal of', no_goal: "didn't reach the goal of",
+    clicked_no_goal: "clicked but didn't do what was asked in", goal: 'did what was asked in', no_goal: "didn't do what was asked in",
     replied: 'replied to', failed: 'never got', holdout: 'was left out of',
 };
 const NEEDS_GOAL = ['clicked_no_goal', 'goal', 'no_goal'];

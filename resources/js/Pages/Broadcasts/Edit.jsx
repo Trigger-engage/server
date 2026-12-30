@@ -117,7 +117,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
                 defaultSettings={defaultSettings}
                 initialPreview={preview}
                 disabled={!editable}
-                leading={<>{audience}<GoalPanel events={events} windows={goalWindows} eventId={form.data.goal_event_id} windowDays={form.data.goal_window_days} noGoal={form.data.no_goal} onChange={setGoal} onWindow={(days) => form.setData('goal_window_days', days)} error={form.errors.goal_event_id || form.errors.goal_window_days || form.errors.no_goal || goalError} editable={editable} />{editable && <ForecastPanel forecast={forecast} channel={broadcast.channel} dirty={form.isDirty} />}<SendingPanel data={form.data} onChange={(patch) => form.setData({ ...form.data, ...patch })} errors={form.errors} goal={events.find((event) => event.id === form.data.goal_event_id) ?? null} timezone={workspace.timezone} editable={editable} /><AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} hasGoal={Boolean(form.data.goal_event_id)} audience={planned} baselines={broadcast.baselines} active={active} setActive={setActive} editable={editable} errors={form.errors}
+                leading={<>{audience}<GoalPanel events={events} windows={goalWindows} eventId={form.data.goal_event_id} windowDays={form.data.goal_window_days} noGoal={form.data.no_goal} onChange={setGoal} onWindow={(days) => form.setData('goal_window_days', days)} error={form.errors.goal_event_id || form.errors.goal_window_days || form.errors.no_goal || goalError} editable={editable} />{editable && <ForecastPanel forecast={forecast} channel={broadcast.channel} dirty={form.isDirty} />}<SendingPanel data={form.data} onChange={(patch) => form.setData({ ...form.data, ...patch })} errors={form.errors} goal={events.find((event) => event.id === form.data.goal_event_id) ?? null} timezone={workspace.timezone} editable={editable} /><AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} hasGoal={Boolean(form.data.goal_event_id)} goalWords={form.data.holdout_percent ? events.find((event) => event.id === form.data.goal_event_id)?.words : null} audience={planned} baselines={broadcast.baselines} active={active} setActive={setActive} editable={editable} errors={form.errors}
                     onChange={(next) => { form.setData('variants', next); if (active >= next.length) setActive(Math.max(0, next.length - 1)); }}
                     onMetricChange={(value) => form.setData('ab_metric', value)}
                     testPercent={form.data.ab_test_percent} winnerAfterHours={form.data.ab_winner_after_hours} steerEveryHours={form.data.steer_every_hours} audienceTotal={planned?.total ?? null}
@@ -138,7 +138,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
 
 const KEYS = ['A', 'B', 'C', 'D'];
 
-function AbTestPanel({ channel, variants, metric, hasGoal, audience, baselines, active, setActive, editable, errors, onChange, onMetricChange, testPercent, winnerAfterHours, steerEveryHours, audienceTotal, onTestGroupChange }) {
+function AbTestPanel({ channel, variants, metric, hasGoal, goalWords, audience, baselines, active, setActive, editable, errors, onChange, onMetricChange, testPercent, winnerAfterHours, steerEveryHours, audienceTotal, onTestGroupChange }) {
     const testing = variants.length >= 2;
     const total = variants.reduce((sum, variant) => sum + (Number(variant.weight) || 0), 0) || 1;
     const share = (variant) => Math.round(((Number(variant.weight) || 0) / total) * 100);
@@ -179,7 +179,7 @@ function AbTestPanel({ channel, variants, metric, hasGoal, audience, baselines, 
         {metric === 'opened' && channel === 'email' && <p className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/5 p-3 text-xs leading-5 text-amber-100">Some mail apps open emails on their own. We leave those out where we can tell, but clicks or your goal will show you the real winner better.</p>}
         <GapHint variants={variants} metric={metric} audience={audience} baselines={baselines} testPercent={testPercent} />
         {editable && variants.length < 4 && <button type="button" className={`${secondaryButtonClass} mt-4`} onClick={add}>Add version {KEYS[variants.length]}</button>}
-        <TestGroupSettings versions={variants.length} percent={testPercent} hours={winnerAfterHours} steer={steerEveryHours} audienceTotal={audienceTotal} editable={editable} onChange={onTestGroupChange} />
+        <TestGroupSettings versions={variants.length} percent={testPercent} hours={winnerAfterHours} steer={steerEveryHours} goalWords={goalWords} audienceTotal={audienceTotal} editable={editable} onChange={onTestGroupChange} />
         <FieldError message={variantError || errors.ab_test_percent || errors.ab_winner_after_hours || errors.steer_every_hours} />
     </section>;
 }
@@ -190,7 +190,7 @@ function AbTestPanel({ channel, variants, metric, hasGoal, audience, baselines, 
 // inputClass is full width; these sit inline with their labels.
 const inlineInputClass = inputClass.replace('w-full', 'w-20');
 
-function TestGroupSettings({ versions, percent, hours, steer, audienceTotal, editable, onChange }) {
+function TestGroupSettings({ versions, percent, hours, steer, goalWords, audienceTotal, editable, onChange }) {
     const on = percent !== null && percent !== undefined;
     const testing = on ? Math.min(audienceTotal ?? 0, Math.max(versions, Math.round(((audienceTotal ?? 0) * Number(percent || 0)) / 100))) : 0;
     const waiting = Math.max(0, (audienceTotal ?? 0) - testing);
@@ -211,7 +211,7 @@ function TestGroupSettings({ versions, percent, hours, steer, audienceTotal, edi
             <input type="checkbox" className="mt-1 accent-emerald-400" disabled={!editable} checked={on} onChange={(e) => onChange(e.target.checked ? 20 : null, null)} />
             <span>
                 <span className="text-sm font-medium text-slate-100">Test on part of the audience first</span>
-                <span className="mt-0.5 block text-xs leading-5 text-slate-500">Send the versions to some of these people. When you can see which one does better, send it to everyone else.</span>
+                <span className="mt-0.5 block text-xs leading-5 text-slate-500">Try the versions on some of these people first, before the rest get it.</span>
             </span>
         </label>
         {on && <div className="ml-7 mt-3 space-y-3">
@@ -231,9 +231,9 @@ function TestGroupSettings({ versions, percent, hours, steer, audienceTotal, edi
                     hours</label>
             </fieldset>
             <p className="text-[11px] leading-5 text-slate-500">{{
-                manual: 'They wait until you choose.',
-                auto: 'If no version has clearly won by then, nothing goes out on its own. You pick on the report.',
-                steer: 'We send it one batch at a time. Most people in each new batch get the version that is doing better. If you left some people out and they do better than the people who got it, we pause it and tell you.',
+                manual: 'The rest won’t get anything until you choose.',
+                auto: 'If no version has clearly won by then, we won’t send anything. Open the report and choose one yourself.',
+                steer: `We send it one batch at a time. Most people in each new batch get the version that is doing better.${goalWords ? ` If the people you left out ${goalWords.did} more often than the people who got it, we’ll pause it and tell you.` : ''}`,
             }[mode]}</p>
         </div>}
     </div>;

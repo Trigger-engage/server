@@ -193,7 +193,7 @@ class SegmentRuleValidator
         }
 
         if (in_array($result, BroadcastAudiences::NEEDS_GOAL, true) && ! $broadcast->hasGoal()) {
-            $this->fail(sprintf('"%s" had no goal, so nobody can be picked by it.', $broadcast->name));
+            $this->fail(sprintf('"%s" had no goal, so we can\'t make this list.', $broadcast->name));
         }
 
         $link = $condition['link'] ?? null;

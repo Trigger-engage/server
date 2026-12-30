@@ -19,7 +19,7 @@ export default function Compare({ workspace, filters, segments, league }) {
             <label className="text-xs text-slate-400">Channel<select className={`${inputClass} min-w-36`} value={filters.channel ?? ''} onChange={(e) => change({ channel: e.target.value })}><option value="">All channels</option>{Object.entries(CHANNELS).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
             <label className="text-xs text-slate-400">Sent to<select className={`${inputClass} min-w-48`} value={filters.segment ?? ''} onChange={(e) => change({ segment: e.target.value })}><option value="">Every segment</option>{segments.map((segment) => <option key={segment.id} value={segment.id}>{segment.name}</option>)}</select></label>
         </div>
-        <Deferred data="league" fallback={<section className={`${panelClass} mt-6`} aria-busy="true"><p className="text-sm text-slate-400">Adding up what each broadcast did…</p></section>}>
+        <Deferred data="league" fallback={<section className={`${panelClass} mt-6`} aria-busy="true"><p className="text-sm text-slate-400">Checking how each broadcast did…</p></section>}>
             <League league={league} />
         </Deferred>
     </Layout>;
@@ -27,7 +27,7 @@ export default function Compare({ workspace, filters, segments, league }) {
 
 function League({ league }) {
     if (league.broadcasts.length === 0) {
-        return <section className={`${panelClass} mt-6`}><EmptyState title="Nothing to compare yet" description="When you send a broadcast, how it did will show here." /></section>;
+        return <section className={`${panelClass} mt-6`}><EmptyState title="Nothing to compare yet" description="After you send a broadcast, you’ll see how it did here." /></section>;
     }
     return <>
         <Lessons lessons={league.lessons} compared={league.compared} />
@@ -38,17 +38,17 @@ function League({ league }) {
 
 function lessonText({ channel, kind, value, rate, rest_rate: rest }) {
     const what = {
-        sender: [`When the message is from “${value}”`, 'For other senders'],
+        sender: [`When the message is from “${value}”`, 'When it’s from somebody else'],
         time: [`When we send in the ${{ morning: 'morning (5am to 11am)', afternoon: 'afternoon (12pm to 4pm)', evening: 'evening (5pm to 10pm)' }[value]}`, 'At other times'],
         weekend: ['When we send at the weekend', 'On weekdays'],
-        subject: { question: ['When the subject is a question', 'When it isn’t'], name: ['When the subject has the person’s name', 'When it doesn’t'], number: ['When the subject has a number in it', 'When it doesn’t'], short: ['When the subject is short', 'When it’s longer'] }[value],
+        subject: { question: ['When the subject is a question', 'When it’s not a question'], name: ['When the subject has the person’s name', 'When it doesn’t have it'], number: ['When the subject has a number in it', 'When it doesn’t have one'], short: ['When the subject is short', 'When it’s longer'] }[value],
     }[kind];
-    return `${what[0]}, ${rate}% of people click. ${what[1]}, it’s ${rest}%.`;
+    return `${what[0]}, ${rate}% of people click. ${what[1]}, ${rest}% click.`;
 }
 
 function Lessons({ lessons, compared }) {
     return <section className={`${panelClass} mt-6`}>
-        <h2 className="font-semibold">What works for your audience</h2>
+        <h2 className="font-semibold">What makes people click</h2>
         {lessons.length === 0
             ? <p className="mt-2 text-sm leading-6 text-slate-400">{compared < 6
                 ? `You have ${count(compared, 'broadcast')} we can learn from. We need at least 6, each sent to 50 people or more.`
@@ -99,7 +99,7 @@ function Table({ broadcasts }) {
 
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">Every broadcast</h2>
-        <p className="mt-1 text-xs text-slate-400">Choose a column to put the best one first. For older emails, the opens include the ones mail apps open by themselves, so compare clicks when you can.</p>
+        <p className="mt-1 text-xs text-slate-400">Click the top of any column to see the best ones first. For older emails, we also counted the ones the mail app opened by itself, so compare clicks when you can.</p>
         <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[52rem] text-left text-sm">
             <thead><tr className="text-xs text-slate-400"><th className="pb-3 pr-4 font-medium">Broadcast</th>{COLUMNS.map((column) => <th key={column.key} aria-sort={sort === column.key ? 'descending' : undefined} className="pb-3 pl-4 text-right font-medium"><button type="button" onClick={() => setSort(column.key)} className={sort === column.key ? 'text-emerald-300' : 'hover:text-slate-200'}>{column.label}{sort === column.key && ' ↓'}</button></th>)}</tr></thead>
             <tbody className="divide-y divide-white/[0.07]">{rows.map((broadcast) => <tr key={broadcast.id}>

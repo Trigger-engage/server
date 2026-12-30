@@ -69,7 +69,9 @@ your app's key; the key list shows when each one was last used.
 | `list_automations` / `get_automation` | Journeys step by step in plain words, with how many runs completed, skipped or failed each step, and why |
 | `list_runs` / `get_run` | One person's trip through a journey: each step's outcome, waits, goals, and what happens next |
 | `search_messages` / `get_message` | The messages log, and one message as sent (readable text, or HTML on request) |
-| `list_broadcasts` / `get_broadcast` | Outcome counts, grouped failure reasons, and the audience a draft would actually reach |
+| `list_broadcasts` / `get_broadcast` | How each broadcast did (opens, clicks, goal, money, unsubscribes, what it caused), grouped failure reasons, and the audience a draft would actually reach |
+| `compare_broadcasts` | Every sent broadcast side by side, and what the good ones have in common |
+| `forecast_broadcast` | What a draft will probably do, and whether its A/B test is big enough |
 | `get_analytics` | The Analytics page's totals, deltas, funnel and channel split |
 | `get_push_opens` | The Push opens page: open rate, time to open, every push source, and push A/B tests compared on opens |
 | `diagnose_delivery` | Why a person did or didn't get an automation's or a broadcast's message |

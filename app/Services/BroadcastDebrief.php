@@ -86,7 +86,7 @@ class BroadcastDebrief
 
             $unfinished = $this->clickedWithoutGoal($broadcast);
             if ($unfinished > 0) {
-                $next[] = $this->people($unfinished).' clicked but '.($unfinished === 1 ? "hasn't" : "haven't")." {$goal['words']['done']}. Open the report and save ".($unfinished === 1 ? 'the person' : 'them').' as an audience, so you can message them again.';
+                $next[] = $this->people($unfinished).' clicked but '.($unfinished === 1 ? "hasn't" : "haven't")." {$goal['words']['done']}. Open the report and save ".($unfinished === 1 ? 'the person' : 'them').' as a segment, so you can message them again.';
             }
         }
 
@@ -94,11 +94,11 @@ class BroadcastDebrief
         if ($lift && $lift['verdict'] !== 'too_early') {
             $lines[] = match ($lift['verdict']) {
                 'better' => "About {$this->people($lift['extra'])} {$goal['words']['did']} because of this message.",
-                'worse' => "More of the people who didn't get it {$goal['words']['did']} ({$lift['holdout_rate']}% against {$lift['sent_rate']}%). This message may have discouraged people.",
-                default => "People who didn't get it {$goal['words']['did']} just as much, so we can't say the message made a difference.",
+                'worse' => "People who didn't get it {$goal['words']['did']} more often ({$lift['holdout_rate']}% of them, against {$lift['sent_rate']}% of the people who got it). This message may have discouraged people.",
+                default => "People who didn't get it {$goal['words']['did']} just as often, so we can't say the message made a difference.",
             };
             if ($lift['verdict'] === 'worse') {
-                $next[] = "Don't send this one again before finding out why.";
+                $next[] = 'Find out what went wrong before you send this one again.';
             }
         }
 
@@ -142,7 +142,7 @@ class BroadcastDebrief
         }
 
         if (($totals['bounce_rate'] ?? 0) >= 2) {
-            $next[] = "{$this->rate($totals['bounce_rate'])} bounced, which is too many. Leave out addresses that have never opened anything before the next send.";
+            $next[] = "{$this->rate($totals['bounce_rate'])} of the emails bounced, which is too many. Before you send another one, remove the addresses that have never opened any of our emails.";
         }
 
         return ['headline' => $headline, 'lines' => $lines, 'next' => $next];
