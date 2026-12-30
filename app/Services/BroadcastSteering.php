@@ -197,7 +197,7 @@ class BroadcastSteering
         $recipientIds = DB::transaction(function () use ($broadcast, $shares): array {
             $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
             if ($locked->status !== 'completed' || $locked->ab_winner !== null) {
-                throw ValidationException::withMessages(['broadcast' => 'This broadcast was paused or finished just now.']);
+                throw ValidationException::withMessages(['broadcast' => 'Somebody just paused this broadcast, or it has finished sending.']);
             }
 
             $held = $locked->recipients()->where('status', BroadcastRecipient::STATUS_HELD)->pluck('id');

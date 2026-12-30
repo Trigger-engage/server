@@ -233,7 +233,7 @@ function TestGroupSettings({ versions, percent, hours, steer, goalWords, audienc
             <p className="text-[11px] leading-5 text-slate-500">{{
                 manual: 'The rest won’t get anything until you choose.',
                 auto: 'If no version has clearly won by then, we won’t send anything. Open the report and choose one yourself.',
-                steer: `We send it one batch at a time. Most people in each new batch get the version that is doing better.${goalWords ? ` If the people you left out ${goalWords.did} more often than the people who got it, we’ll pause it and tell you.` : ''}`,
+                steer: `We send it one batch at a time. Most people in each new batch get the version that’s doing better.${goalWords ? ` If we see that the people you left out ${goalWords.did} more often than the people who got the message, we’ll pause the broadcast and tell you.` : ''}`,
             }[mode]}</p>
         </div>}
     </div>;

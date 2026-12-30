@@ -117,7 +117,7 @@ class BroadcastDebrief
             $lines[] = match ($lift['verdict']) {
                 'better' => "About {$this->people($lift['extra'])} {$goal['words']['did']} because of this message.",
                 'worse' => "People who didn't get it {$goal['words']['did']} more often ({$lift['holdout_rate']}% of them, against {$lift['sent_rate']}% of the people who got it). This message may have discouraged people.",
-                default => "{$lift['holdout_rate']}% of the people we left out {$goal['words']['did']} too. The difference could just be luck, so we can't say the message made it happen.",
+                default => "{$lift['holdout_rate']}% of the people we left out also {$goal['words']['did']}. The difference could just be luck, so we can't say people {$goal['words']['did']} because of the message.",
             };
             if ($lift['verdict'] === 'worse') {
                 $next[] = 'Find out what went wrong before you send this one again.';

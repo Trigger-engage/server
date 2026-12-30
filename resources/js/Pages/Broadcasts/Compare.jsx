@@ -112,7 +112,7 @@ function Table({ broadcasts }) {
     return <section className={`${panelClass} mt-6`}>
         <h2 className="font-semibold">Every broadcast</h2>
         <p className="mt-1 text-xs text-slate-400"><span className="hidden md:inline">Click the top of any column to see the best ones first. </span>For older emails, we also counted the ones the mail app opened by itself, so compare clicks when you can.</p>
-        <label className="mt-4 block text-xs text-slate-400 md:hidden">Show the best ones first by<select className={`${inputClass} mt-1`} value={sort} onChange={(event) => setSort(event.target.value)}>{COLUMNS.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}</select></label>
+        <label className="mt-4 block text-xs text-slate-400 md:hidden">Sort by (best first)<select className={`${inputClass} mt-1`} value={sort} onChange={(event) => setSort(event.target.value)}>{COLUMNS.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}</select></label>
         {/* Seven columns don't fit a phone, so there each broadcast lists its own numbers. */}
         <ul className="mt-4 divide-y divide-white/[0.07] md:hidden">{rows.map((broadcast) => <li key={broadcast.id} className="py-4">
             <BroadcastName broadcast={broadcast} />
