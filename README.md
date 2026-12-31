@@ -107,6 +107,13 @@ membership changes do not change an in-progress campaign. Suppressions and missi
 destinations are skipped, and every recipient retains a delivery status and message
 ledger entry. A broadcast draft can only be sent once.
 
+**Send later** schedules a broadcast for a date and time on the workspace's clock, over any
+channel, up to a year ahead. `engage:tick` starts it. It goes to whoever is in the segment at
+that time. Until then you can change the time, send it at once, or cancel, which makes it a draft
+again; its content is locked while it waits. If it can't go out, nobody gets it: it goes back to
+draft, says why, and fires `BroadcastNeedsAttention`. That happens when the segment is empty, the
+message's deadline has passed, or the server was down for more than an hour after its time.
+
 **Pause** stops a broadcast that is still sending, from its delivery report or the
 broadcast list. **Unpause** carries on with the people it hadn't reached, so nobody gets it
 twice. Messages already sent can't be called back, and one on its way to the provider when
@@ -204,7 +211,7 @@ claude mcp add --transport http trigger-engage https://engage.example.com/mcp \
 Contact details come back masked, and tokens and signed links are always redacted. Embedded hosts
 switch it on with `TRIGGER_ENGAGE_MCP_ENABLED=true`. With `TRIGGER_ENGAGE_MCP_WRITES=true` agents can
 also draft templates, segments, broadcasts and journeys; a person still sends or publishes them. With
-`TRIGGER_ENGAGE_MCP_LIVE=true` they can publish, pause, unpause and send too, each only after a preview and a
+`TRIGGER_ENGAGE_MCP_LIVE=true` they can publish, pause, unpause, schedule and send too, each only after a preview and a
 second call carrying the confirmation that preview returned. See the
 [MCP guide](docs/guides/mcp.md).
 

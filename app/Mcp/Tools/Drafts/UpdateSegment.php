@@ -10,6 +10,7 @@ use TriggerEngage\Server\Mcp\Support\AutomationIndex;
 use TriggerEngage\Server\Mcp\Support\GraphDescriber;
 use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Mcp\ToolError;
+use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Segment;
 
 class UpdateSegment extends Tool
@@ -33,7 +34,8 @@ class UpdateSegment extends Tool
     {
         return 'Rename a segment, change its description, or replace a rule segment\'s rules (membership is recomputed '
             .'without recording segment_entered or segment_left events). New rules are refused for a segment that a live '
-            .'journey checks or starts from, because who enters that journey would change. Create a new segment and point '
+            .'journey checks or starts from, or that a scheduled broadcast goes to, because who enters that journey or gets '
+            .'that broadcast would change. Create a new segment and point '
             .'a journey draft at it instead. The All people segment can\'t be changed.';
     }
 
@@ -106,6 +108,15 @@ class UpdateSegment extends Tool
                 throw new ToolError('Live journeys use segment "'.$segment->name.'": '
                     .collect($live)->map(fn ($automation) => '"'.$automation['name'].'" ('.$automation['id'].')')->implode(', ')
                     .'. New rules would change who enters them. Create a new segment and point a journey draft at it.');
+            }
+
+            // Nobody looks again before a scheduled broadcast goes out, so its
+            // audience can't be swapped from here.
+            $scheduled = $segment->broadcasts()->where('status', Broadcast::STATUS_SCHEDULED)->get(['id', 'name']);
+            if ($scheduled->isNotEmpty()) {
+                throw new ToolError('Scheduled broadcasts go to segment "'.$segment->name.'": '
+                    .$scheduled->map(fn (Broadcast $broadcast) => '"'.$broadcast->name.'" ('.$broadcast->id.')')->implode(', ')
+                    .'. New rules would change who gets them. Create a new segment instead.');
             }
 
             // Its members feed other segments' rules; those recompute later and

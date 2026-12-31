@@ -5,10 +5,12 @@ import MessageComposer from '../../components/MessageComposer';
 import SubscriptionTopicField from '../../components/SubscriptionTopicField';
 import { engagePath } from '../../lib/engagePath';
 import { ForecastPanel, GoalPanel, SendingPanel } from '../../components/BroadcastPlanning';
-import { sendConfirmText } from '../../lib/broadcastCopy';
+import { MissedSchedule, SchedulePicker, ScheduledPanel } from '../../components/BroadcastSchedule';
+import { scheduleText, sendConfirmText } from '../../lib/broadcastCopy';
 
 export default function EditBroadcast({ workspace, broadcast, preview, defaultSettings, topics = [], events = [], goalWindows = [1, 3, 7, 14, 30], forecast }) {
     const editable = broadcast.editable;
+    const scheduled = broadcast.status === 'scheduled';
     const form = useForm({
         name: broadcast.name,
         channel: broadcast.channel,
@@ -69,8 +71,9 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
 
     // "Save & send now" saves through the form, then posts the send on its
     // own, so a refused send comes back on the page and not on the form.
-    const sendError = usePage().props.errors?.broadcast;
-    const goalError = usePage().props.errors?.goal;
+    const pageErrors = usePage().props.errors ?? {};
+    const sendError = pageErrors.broadcast;
+    const goalError = pageErrors.goal;
 
     const sendNow = () => {
         if (!window.confirm(sendConfirmText({ ...broadcast, name: form.data.name, variants, ab_test_percent: form.data.ab_test_percent, steer_every_hours: form.data.steer_every_hours, holdout_percent: form.data.holdout_percent, best_hour: form.data.best_hour }, 'Save your edits and send'))) return;
@@ -78,6 +81,18 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
             preserveScroll: true,
             onSuccess: () => router.post(engagePath(`broadcasts/${broadcast.id}/send`)),
         });
+    };
+
+    // Scheduling asks nothing first: it can be cancelled until it goes out,
+    // and the picker has already said who will get it.
+    const [picking, setPicking] = useState(false);
+    const [scheduling, setScheduling] = useState(false);
+    const visit = (after) => ({ preserveScroll: true, onStart: () => setScheduling(true), onFinish: () => setScheduling(false), onSuccess: after });
+    const setTime = (at, done) => router.post(engagePath(`broadcasts/${broadcast.id}/schedule`), { scheduled_at: at }, visit(done));
+    const saveAndSchedule = (at) => form.put(engagePath(`broadcasts/${broadcast.id}`), { preserveScroll: true, onSuccess: () => setTime(at, () => setPicking(false)) });
+    const cancelSchedule = () => router.delete(engagePath(`broadcasts/${broadcast.id}/schedule`), visit());
+    const sendScheduledNow = () => {
+        if (window.confirm(sendConfirmText(broadcast))) router.post(engagePath(`broadcasts/${broadcast.id}/send`), {}, visit());
     };
 
     // Who the versions are shared between: everyone but the people left out to
@@ -95,14 +110,17 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
         </dl>
         <div className="mt-5"><SubscriptionTopicField topics={topics} value={form.data.subscription_topic_id} onChange={(value) => form.setData('subscription_topic_id', value)} error={form.errors.subscription_topic_id} disabled={!editable} /></div>
         <p className="mt-4 text-xs text-slate-500">Content below started as a copy of the template. Edits here only affect this broadcast — the template stays untouched.</p>
-        {broadcast.status !== 'draft' && <Link href={engagePath(`broadcasts/${broadcast.id}`)} className="mt-3 inline-block text-xs font-medium text-emerald-300 hover:text-emerald-200">View delivery report →</Link>}
+        {broadcast.status !== 'draft' && !scheduled && <Link href={engagePath(`broadcasts/${broadcast.id}`)} className="mt-3 inline-block text-xs font-medium text-emerald-300 hover:text-emerald-200">View delivery report →</Link>}
     </section>;
 
     return <Layout title={`Broadcast · ${broadcast.name}`} workspace={workspace}>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div><Link href={engagePath('broadcasts')} className="text-sm text-slate-400 hover:text-white">← Back to broadcasts</Link><h1 className="mt-4 text-3xl font-bold tracking-tight">Compose {broadcast.name}</h1><p className="mt-2 text-sm text-slate-400">{editable ? 'Edit the message for this send and preview the exact output before you send it.' : 'This broadcast has been sent. Its content is shown read-only.'}</p></div>
+            <div><Link href={engagePath('broadcasts')} className="text-sm text-slate-400 hover:text-white">← Back to broadcasts</Link><h1 className="mt-4 text-3xl font-bold tracking-tight">Compose {broadcast.name}</h1><p className="mt-2 text-sm text-slate-400">{editable ? 'Edit the message for this send and preview the exact output before you send it.' : scheduled ? 'This broadcast is scheduled. This is the message people will get.' : 'This broadcast has been sent. Its content is shown read-only.'}</p></div>
             <span className="rounded-full bg-white/10 px-3 py-1 text-xs uppercase tracking-wider text-slate-300">{broadcast.channel}</span>
         </div>
+
+        {scheduled && <ScheduledPanel broadcast={broadcast} timezone={workspace.timezone} segment={broadcast.segment?.name} errors={pageErrors} busy={scheduling} onSchedule={setTime} onCancel={cancelSchedule} onSendNow={sendScheduledNow} />}
+        {broadcast.schedule_error && <MissedSchedule broadcast={broadcast} />}
 
         <form onSubmit={save} className="mt-8">
             <MessageComposer
@@ -117,7 +135,7 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
                 defaultSettings={defaultSettings}
                 initialPreview={preview}
                 disabled={!editable}
-                leading={<>{audience}<GoalPanel events={events} windows={goalWindows} eventId={form.data.goal_event_id} windowDays={form.data.goal_window_days} noGoal={form.data.no_goal} onChange={setGoal} onWindow={(days) => form.setData('goal_window_days', days)} error={form.errors.goal_event_id || form.errors.goal_window_days || form.errors.no_goal || goalError} editable={editable} />{editable && <ForecastPanel forecast={forecast} channel={broadcast.channel} dirty={form.isDirty} />}<SendingPanel data={form.data} onChange={(patch) => form.setData({ ...form.data, ...patch })} errors={form.errors} goal={events.find((event) => event.id === form.data.goal_event_id) ?? null} timezone={workspace.timezone} editable={editable} /><AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} hasGoal={Boolean(form.data.goal_event_id)} goalWords={form.data.holdout_percent ? events.find((event) => event.id === form.data.goal_event_id)?.words : null} audience={planned} baselines={broadcast.baselines} active={active} setActive={setActive} editable={editable} errors={form.errors}
+                leading={<>{audience}<GoalPanel events={events} windows={goalWindows} eventId={form.data.goal_event_id} windowDays={form.data.goal_window_days} noGoal={form.data.no_goal} onChange={setGoal} onWindow={(days) => form.setData('goal_window_days', days)} error={form.errors.goal_event_id || form.errors.goal_window_days || form.errors.no_goal || goalError} editable={editable} />{(editable || scheduled) && <ForecastPanel forecast={forecast} channel={broadcast.channel} dirty={form.isDirty} />}<SendingPanel data={form.data} onChange={(patch) => form.setData({ ...form.data, ...patch })} errors={form.errors} goal={events.find((event) => event.id === form.data.goal_event_id) ?? null} timezone={workspace.timezone} editable={editable} /><AbTestPanel channel={broadcast.channel} variants={variants} metric={form.data.ab_metric} hasGoal={Boolean(form.data.goal_event_id)} goalWords={form.data.holdout_percent ? events.find((event) => event.id === form.data.goal_event_id)?.words : null} audience={planned} baselines={broadcast.baselines} active={active} setActive={setActive} editable={editable} errors={form.errors}
                     onChange={(next) => { form.setData('variants', next); if (active >= next.length) setActive(Math.max(0, next.length - 1)); }}
                     onMetricChange={(value) => form.setData('ab_metric', value)}
                     testPercent={form.data.ab_test_percent} winnerAfterHours={form.data.ab_winner_after_hours} steerEveryHours={form.data.steer_every_hours} audienceTotal={planned?.total ?? null}
@@ -125,12 +143,14 @@ export default function EditBroadcast({ workspace, broadcast, preview, defaultSe
                 footer={({ previewError }) => editable ? <>
                     {broadcast.channel === 'email' && <TestSend broadcast={broadcast} variants={variants} active={active} disabled={form.processing || Boolean(previewError)} saveFirst={(then) => form.put(engagePath(`broadcasts/${broadcast.id}`), { preserveScroll: true, onSuccess: then })} />}
                     {!goalChosen && <p className="text-right text-xs text-amber-200">Choose a goal at the top before you send this.</p>}
-                    <FieldError message={form.errors.broadcast || goalError || sendError || Object.values(form.errors)[0] || previewError} />
+                    {picking && <SchedulePicker initial={broadcast.schedule_error ? '' : broadcast.scheduled_at} timezone={workspace.timezone} note={scheduleText({ segment: broadcast.segment?.name, bestHour: form.data.best_hour })} error={pageErrors.scheduled_at} busy={form.processing || scheduling} disabled={Boolean(previewError) || !goalChosen} action="Save &amp; schedule" onSchedule={saveAndSchedule} onClose={() => setPicking(false)} />}
+                    <FieldError message={form.errors.broadcast || goalError || sendError || Object.entries(form.errors).find(([field]) => field !== 'scheduled_at')?.[1] || previewError} />
                     <div className="flex flex-wrap justify-end gap-3">
                         <button type="submit" className={secondaryButtonClass} disabled={form.processing || Boolean(previewError)}>{form.processing ? 'Saving…' : 'Save draft'}</button>
+                        {broadcast.can_schedule && !picking && <button type="button" onClick={() => setPicking(true)} className={secondaryButtonClass} disabled={form.processing || Boolean(previewError) || !goalChosen}>Send later</button>}
                         <button type="button" onClick={sendNow} className={buttonClass} disabled={form.processing || Boolean(previewError) || !goalChosen}>Save &amp; send now</button>
                     </div>
-                </> : <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4 text-sm text-slate-400">This broadcast is {broadcast.status}. <Link href={engagePath('broadcasts')} className="text-emerald-300 hover:text-emerald-200">Return to broadcasts</Link>.</div>}
+                </> : scheduled ? null : <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4 text-sm text-slate-400">This broadcast is {broadcast.status}. <Link href={engagePath('broadcasts')} className="text-emerald-300 hover:text-emerald-200">Return to broadcasts</Link>.</div>}
             />
         </form>
     </Layout>;

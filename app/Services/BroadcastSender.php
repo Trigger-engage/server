@@ -11,6 +11,7 @@ use TriggerEngage\Server\Events\BroadcastNeedsAttention;
 use TriggerEngage\Server\Jobs\SendBroadcastRecipient;
 use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\BroadcastRecipient;
+use TriggerEngage\Server\Support\SayWhen;
 
 class BroadcastSender
 {
@@ -19,31 +20,42 @@ class BroadcastSender
 
     public const GOAL_NEEDED = 'You haven\'t chosen a goal. Choose one, or choose "No goal", then send it.';
 
+    /** How far ahead a send can be scheduled. A year more than meant is a slip of the finger. */
+    public const SCHEDULE_MONTHS_AHEAD = 12;
+
     /** Recipient rows written per statement when a send starts. */
     protected const WRITE_CHUNK = 1000;
 
     /**
-     * Queue a draft broadcast for every current member of its segment.
+     * Queue a draft broadcast for every current member of its segment. A
+     * scheduled one can be sent this way too, without waiting for its time.
      *
      * $afterResponse holds the per-recipient dispatches until the response
      * has gone out. On a sync queue they otherwise run inside the request, and
      * a large audience keeps an API caller (an MCP client) waiting until it
      * times out mid-send.
+     *
+     * $onSchedule is engage:tick sending it because its time has come. If
+     * someone cancelled it or moved the time a moment ago, nothing is sent.
      */
-    public function send(Broadcast $broadcast, bool $afterResponse = false): int
+    public function send(Broadcast $broadcast, bool $afterResponse = false, bool $onSchedule = false): int
     {
         $this->refuseUnusableLinks($broadcast);
 
         // What we expect it to do, worked out before anyone gets it and kept,
         // so the report can say whether it did better or worse than that.
-        $forecast = $broadcast->isEditable() && $broadcast->segment
+        $forecast = $broadcast->isUnsent() && $broadcast->segment
             ? rescue(fn () => app(BroadcastForecast::class)->for($broadcast), [])
             : [];
 
-        $recipientIds = DB::transaction(function () use ($broadcast, $forecast): array {
+        $recipientIds = DB::transaction(function () use ($broadcast, $forecast, $onSchedule): ?array {
             $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
 
-            if ($locked->status !== 'draft') {
+            if ($onSchedule && ! ($locked->isScheduled() && $locked->scheduled_at?->lte(now()))) {
+                return null;
+            }
+
+            if (! $locked->isUnsent()) {
                 throw ValidationException::withMessages(['broadcast' => 'This broadcast has already been sent.']);
             }
 
@@ -87,10 +99,19 @@ class BroadcastSender
                     'updated_at' => $now,
                 ])->all());
             }
-            $locked->update(['status' => 'sending', 'started_at' => $now, ...($migrated ? ['forecast' => $forecast] : [])]);
+            $locked->update([
+                'status' => 'sending',
+                'started_at' => $now,
+                ...($migrated ? ['forecast' => $forecast] : []),
+                ...($locked->hasScheduleColumns() ? ['schedule_error' => null, ...($onSchedule ? [] : ['scheduled_at' => null])] : []),
+            ]);
 
             return $locked->recipients()->where('status', 'queued')->pluck('id')->all();
         });
+
+        if ($recipientIds === null) {
+            return 0;
+        }
 
         // Everyone was left out: nobody's send will finish it.
         if ($recipientIds === []) {
@@ -100,6 +121,150 @@ class BroadcastSender
         $this->dispatch($recipientIds, $afterResponse);
 
         return count($recipientIds);
+    }
+
+    /**
+     * Leave a draft for engage:tick to send at a set time, or move the time of
+     * one already waiting. Its content can't change while it waits. Who gets
+     * it is settled when it goes out, not now.
+     */
+    public function schedule(Broadcast $broadcast, CarbonInterface $at): void
+    {
+        DB::transaction(function () use ($broadcast, $at): void {
+            $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
+            $this->refuseSchedule($locked, $at);
+
+            $locked->update([
+                'status' => Broadcast::STATUS_SCHEDULED,
+                'scheduled_at' => $at->copy()->setTimezone(config('app.timezone')),
+                'schedule_error' => null,
+            ]);
+        });
+    }
+
+    /** Throws when this broadcast can't be scheduled for this time. */
+    public function refuseSchedule(Broadcast $broadcast, CarbonInterface $at): void
+    {
+        if (! $broadcast->isUnsent()) {
+            throw ValidationException::withMessages(['broadcast' => 'This broadcast has already been sent.']);
+        }
+        if (! $broadcast->hasScheduleColumns()) {
+            throw ValidationException::withMessages(['broadcast' => 'Scheduling needs a database update first. Run php artisan migrate on the server.']);
+        }
+        if ($broadcast->hasInsightColumns() && ! $broadcast->goalIsSettled()) {
+            throw ValidationException::withMessages(['goal' => self::GOAL_NEEDED]);
+        }
+        if ($at->lte(now())) {
+            throw ValidationException::withMessages(['scheduled_at' => 'That time has already passed. Choose a later one.']);
+        }
+        if ($at->gt(now()->addMonths(self::SCHEDULE_MONTHS_AHEAD))) {
+            throw ValidationException::withMessages(['scheduled_at' => 'That is more than a year away. Check the date.']);
+        }
+        if ($broadcast->deadline_at && $at->gte($broadcast->deadline_at)) {
+            throw ValidationException::withMessages(['scheduled_at' => 'The deadline in this message is '
+                .SayWhen::at($broadcast->deadline_at, SayWhen::timezone($broadcast->workspace)).'. Choose a time before that.']);
+        }
+    }
+
+    /** Take a scheduled broadcast back to being a draft. Nothing goes out. */
+    public function cancelSchedule(Broadcast $broadcast): void
+    {
+        DB::transaction(function () use ($broadcast): void {
+            $locked = Broadcast::query()->lockForUpdate()->findOrFail($broadcast->id);
+
+            if ($locked->status === 'draft') {
+                throw ValidationException::withMessages(['broadcast' => 'This broadcast is not scheduled, so there is nothing to cancel.']);
+            }
+            if (! $locked->isScheduled()) {
+                throw ValidationException::withMessages(['broadcast' => 'This broadcast has already started going out, so it is too late to cancel. You can pause it.']);
+            }
+
+            $locked->update(['status' => 'draft', 'scheduled_at' => null]);
+        });
+    }
+
+    /**
+     * Send the broadcasts whose time has come. Called from engage:tick.
+     *
+     * One that can't go out goes back to being a draft that says why, and the
+     * host is told, because whoever scheduled it isn't watching. The same
+     * happens to one found long after its time (the scheduler was down): a
+     * message planned for the evening does more harm than good at 3am.
+     *
+     * @return array{0: int, 1: int} broadcasts started, broadcasts that could not go out
+     */
+    public function sendDueScheduled(): array
+    {
+        $started = 0;
+        $missed = 0;
+        $graceMinutes = max(1, (int) config('trigger-engage-server.broadcasts.schedule_grace_minutes', 60));
+
+        // Compared here and not in the query, so a host without the column
+        // yet, which can't have any, doesn't fail every minute.
+        Broadcast::query()
+            ->with('workspace', 'segment')
+            ->where('status', Broadcast::STATUS_SCHEDULED)
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Broadcast $broadcast) => $broadcast->scheduled_at?->lte(now()))
+            ->sortBy('scheduled_at')
+            ->each(function (Broadcast $broadcast) use ($graceMinutes, &$started, &$missed): void {
+                try {
+                    $late = $broadcast->scheduled_at->lt(now()->subMinutes($graceMinutes));
+                    $onHold = $broadcast->channel === 'email' && app(EmailLinks::class)->unusableSendingRoot() !== null;
+
+                    $why = match (true) {
+                        (bool) $broadcast->deadline_at?->lte(now()) => 'The deadline in this message had already passed by then. Change the deadline, then send it or choose another time.',
+                        // Email on hold is often put right within minutes, so
+                        // it gets the same time to recover as a late start.
+                        $late && $onHold => 'Emails were on hold at that time because the links in them had a problem. Once the links are fixed, you can send this one or choose another time.',
+                        $late => 'Trigger Engage was down at that time. By the time it came back, the time you chose had already passed. You can send it now or choose another time.',
+                        ! $onHold && ! $broadcast->segment?->people()->exists() => 'There was nobody in “'.$broadcast->segment?->name.'” at that time. Check the segment, then send it or choose another time.',
+                        default => null,
+                    };
+
+                    if ($why === null) {
+                        if (! $onHold && $this->send($broadcast, onSchedule: true) > 0) {
+                            $started++;
+                        }
+
+                        return;
+                    }
+                } catch (ValidationException $exception) {
+                    $why = (string) collect($exception->errors())->flatten()->first();
+                } catch (\Throwable $exception) {
+                    // Still scheduled unless it had started, so the next run
+                    // tries again, and the others still get theirs.
+                    report($exception);
+
+                    return;
+                }
+
+                if ($this->missSchedule($broadcast, $why)) {
+                    $missed++;
+                }
+            });
+
+        return [$started, $missed];
+    }
+
+    protected function missSchedule(Broadcast $broadcast, string $why): bool
+    {
+        // Only while it is still waiting for the same time: someone may have
+        // cancelled it, moved it or sent it since it was read.
+        $updated = Broadcast::query()
+            ->whereKey($broadcast->id)
+            ->where('status', Broadcast::STATUS_SCHEDULED)
+            ->where('scheduled_at', $broadcast->scheduled_at)
+            ->update(['status' => 'draft', 'schedule_error' => mb_substr($why, 0, 500)]);
+
+        if ($updated === 0) {
+            return false;
+        }
+
+        rescue(fn () => BroadcastNeedsAttention::dispatch($broadcast->refresh(), 'not_sent'));
+
+        return true;
     }
 
     /** Queue a finished broadcast's failed recipients again. */

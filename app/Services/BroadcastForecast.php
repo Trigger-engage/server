@@ -40,6 +40,11 @@ class BroadcastForecast
         [$history, $source] = $this->history($broadcast);
         $expected = collect(self::RATES)->map(fn (string $rate, string $key) => $this->expect($broadcast, $history, $key, $rate, $reach))->filter()->all();
         $minutes = $this->minutes($reach);
+        if ($broadcast->best_hour) {
+            $minutes = max($minutes ?? 0, 24 * 60);
+        }
+        // A scheduled one has less time before its deadline than one sent now.
+        $starts = $broadcast->isScheduled() && $broadcast->scheduled_at?->isFuture() ? $broadcast->scheduled_at : now();
 
         return [
             'reach' => $reach,
@@ -48,9 +53,9 @@ class BroadcastForecast
             'expected' => $expected,
             'based_on' => $source,
             'broadcasts' => $history->count(),
-            'minutes' => $broadcast->best_hour ? max($minutes ?? 0, 24 * 60) : $minutes,
+            'minutes' => $minutes,
             'misses_deadline' => $broadcast->deadline_at !== null
-                && $broadcast->deadline_at->lte(now()->addMinutes($minutes ?? 0)),
+                && $broadcast->deadline_at->lte($starts->copy()->addMinutes($minutes ?? 0)),
             'fatigue' => $fatigue,
             'ab_test' => $this->abTest($broadcast, $reach),
         ];

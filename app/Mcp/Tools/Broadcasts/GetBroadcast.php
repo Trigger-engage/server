@@ -82,12 +82,17 @@ class GetBroadcast extends Tool
                 'body' => $context->redactor->text($body),
                 'body_truncated' => $truncated,
                 'created_at' => $context->time($broadcast->created_at),
+                'scheduled_for' => $broadcast->isScheduled() ? $context->time($broadcast->scheduled_at) : null,
+                // A scheduled send that didn't happen, back to being a draft.
+                'missed_schedule' => $broadcast->status === 'draft' && $broadcast->schedule_error
+                    ? ['at' => $context->time($broadcast->scheduled_at), 'why' => $broadcast->schedule_error]
+                    : null,
                 'started_at' => $context->time($broadcast->started_at),
                 'paused_at' => $context->time($broadcast->paused_at),
                 'completed_at' => $context->time($broadcast->completed_at),
-                'url' => $context->url($broadcast->isEditable() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
+                'url' => $context->url($broadcast->isUnsent() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
             ],
-            'audience_estimate' => $broadcast->isEditable() && $broadcast->segment ? $this->audience->estimate($broadcast) : null,
+            'audience_estimate' => $broadcast->isUnsent() && $broadcast->segment ? $this->audience->estimate($broadcast) : null,
             'counts' => [
                 'sent' => (int) ($counts['sent'] ?? 0),
                 'skipped' => (int) ($counts['skipped'] ?? 0),
@@ -100,10 +105,10 @@ class GetBroadcast extends Tool
                 'total' => (int) $counts->sum(),
             ],
             'ab_test' => $this->abTest($broadcast, $context),
-            'goal' => $broadcast->isEditable()
+            'goal' => $broadcast->isUnsent()
                 ? ($broadcast->hasGoal() ? ['event' => $broadcast->goalEvent?->name, 'window_days' => $broadcast->goal_window_days] : null)
                 : $this->variants->goal($broadcast),
-            'report' => $broadcast->isEditable() || ! $broadcast->hasInsightColumns() ? null : app(BroadcastInsights::class)->for($broadcast),
+            'report' => $broadcast->isUnsent() || ! $broadcast->hasInsightColumns() ? null : app(BroadcastInsights::class)->for($broadcast),
             'brake' => $broadcast->brake_reason ? ['reason' => $broadcast->brake_reason, 'at' => $context->time($broadcast->braked_at), 'turned_off' => $broadcast->brakes_off] : null,
             'debrief' => $broadcast->debrief,
             'reasons' => app(BroadcastOutcomes::class)->reasons($broadcast)

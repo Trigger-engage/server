@@ -78,6 +78,8 @@ Route::get('/broadcasts/{broadcast}', [BroadcastController::class, 'show'])->nam
 Route::get('/broadcasts/{broadcast}/edit', [BroadcastController::class, 'edit'])->name('broadcasts.edit');
 Route::put('/broadcasts/{broadcast}', [BroadcastController::class, 'update'])->name('broadcasts.update');
 Route::post('/broadcasts/{broadcast}/send', [BroadcastController::class, 'send'])->name('broadcasts.send');
+Route::post('/broadcasts/{broadcast}/schedule', [BroadcastController::class, 'schedule'])->name('broadcasts.schedule');
+Route::delete('/broadcasts/{broadcast}/schedule', [BroadcastController::class, 'cancelSchedule'])->name('broadcasts.schedule.cancel');
 Route::post('/broadcasts/{broadcast}/pause', [BroadcastController::class, 'pause'])->name('broadcasts.pause');
 Route::post('/broadcasts/{broadcast}/unpause', [BroadcastController::class, 'unpause'])->name('broadcasts.unpause');
 Route::post('/broadcasts/{broadcast}/test', [BroadcastController::class, 'sendTest'])->name('broadcasts.test');

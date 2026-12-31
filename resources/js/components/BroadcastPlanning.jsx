@@ -1,6 +1,6 @@
 import { Deferred } from '@inertiajs/react';
 import { FieldError, inputClass, panelClass } from './Layout';
-import { count, forecastBasis, peopleText, sendingTime } from '../lib/broadcastCopy';
+import { count, forecastBasis, peopleText, placeTime, sendingTime } from '../lib/broadcastCopy';
 
 const labelClass = 'block text-xs font-medium uppercase tracking-wider text-slate-400';
 const smallInput = `${inputClass.replace('w-full', 'w-20')} mt-0`;
@@ -56,7 +56,7 @@ export function SendingPanel({ data, onChange, errors, goal, timezone, editable 
                 <p className="mt-0.5 text-xs leading-5 text-slate-400">For example, the day nominations close. The report will show how many people opened it in time. Leave it empty if there isn’t one.</p>
                 <div className="mt-2 flex flex-wrap items-center gap-3">
                     <input id="deadline" type="datetime-local" disabled={!editable} className={`${inputClass.replace('w-full', 'w-60')} mt-0 [color-scheme:dark]`} value={data.deadline_at ?? ''} onChange={(e) => onChange({ deadline_at: e.target.value || null })} />
-                    {data.deadline_at && <span className="text-xs text-slate-400">{timezone} time</span>}
+                    {data.deadline_at && <span className="text-xs text-slate-400">{placeTime(timezone)}</span>}
                 </div>
                 <FieldError message={errors.deadline_at} />
             </div>

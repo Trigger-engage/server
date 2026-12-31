@@ -26,14 +26,14 @@ class ListBroadcasts extends Tool
     {
         return 'One-off sends to a segment, newest first: channel, status, audience segment, template and delivery '
             .'channel, outcome counts (sent, skipped, failed) and, once sent, results: people who opened, clicked, '
-            .'unsubscribed and did the goal, with rates. Drafts carry a pre-send audience estimate: how many '
+            .'unsubscribed and did the goal, with rates. Drafts and scheduled ones carry a pre-send audience estimate: how many '
             .'members would actually receive it and how many would be skipped for no address, suppression or a topic opt-out.';
     }
 
     public function properties(): array
     {
         return [
-            'status' => ['type' => 'string', 'description' => 'draft, sending, paused or completed.'],
+            'status' => ['type' => 'string', 'description' => 'draft, scheduled, sending, paused or completed.'],
             'search' => ['type' => 'string', 'description' => 'Only broadcasts whose name contains this text.'],
             ...$this->paginationProperties(),
         ];
@@ -75,18 +75,19 @@ class ListBroadcasts extends Tool
                 'skipped' => (int) $broadcast->skipped_count,
                 'failed' => (int) $broadcast->failed_count,
             ],
-            'audience_estimate' => $broadcast->isEditable() && $broadcast->segment ? $this->audience->estimate($broadcast) : null,
+            'audience_estimate' => $broadcast->isUnsent() && $broadcast->segment ? $this->audience->estimate($broadcast) : null,
             'created_at' => $context->time($broadcast->created_at),
+            'scheduled_for' => $broadcast->isScheduled() ? $context->time($broadcast->scheduled_at) : null,
             'started_at' => $context->time($broadcast->started_at),
             'completed_at' => $context->time($broadcast->completed_at),
-            'url' => $context->url($broadcast->isEditable() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
+            'url' => $context->url($broadcast->isUnsent() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
         ], fn ($broadcasts) => $this->stats->freshen($broadcasts));
     }
 
     /** @return array<string, mixed>|null */
     protected function results(Broadcast $broadcast): ?array
     {
-        if ($broadcast->isEditable()) {
+        if ($broadcast->isUnsent()) {
             return null;
         }
 

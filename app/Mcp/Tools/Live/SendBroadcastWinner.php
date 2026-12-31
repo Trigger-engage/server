@@ -92,7 +92,7 @@ class SendBroadcastWinner extends Tool
             throw new ToolError("Version {$subject->ab_winner} of \"{$subject->name}\" already went to the people waiting for the winner. It can only be sent once.");
         }
 
-        if ($subject->status === 'draft') {
+        if ($subject->isUnsent()) {
             throw new ToolError("Broadcast \"{$subject->name}\" is still a draft. Send it with send_broadcast first; the winner goes out after the test.");
         }
 

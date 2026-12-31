@@ -81,6 +81,10 @@ class UpdateBroadcastDraft extends Tool
         /** @var Broadcast $broadcast */
         $broadcast = $this->findOwned(Broadcast::class, $arguments['broadcast_id'], $context, 'broadcast');
 
+        if ($broadcast->isScheduled()) {
+            throw new ToolError("Broadcast {$broadcast->id} is scheduled for {$context->time($broadcast->scheduled_at)}, so it can't be edited: it goes out as it is. A person cancels the schedule in the dashboard first.");
+        }
+
         if (! $broadcast->isEditable()) {
             throw new ToolError("Broadcast {$broadcast->id} is {$broadcast->status}, not a draft, so it can't be edited.");
         }

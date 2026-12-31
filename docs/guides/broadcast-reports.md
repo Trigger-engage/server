@@ -56,7 +56,8 @@ row. The full text is under **Full error**.
   people. It needs 3 earlier broadcasts to go by
 - on a self-steering test: the people left out are reaching the goal more
 
-It says why on the report and fires `BroadcastNeedsAttention`. After somebody unpauses it, it doesn't
+It says why on the report and fires `BroadcastNeedsAttention`. (A scheduled broadcast that couldn't go out
+fires the same event with the reason `not_sent`; it has no report, so its page says why.) After somebody unpauses it, it doesn't
 stop itself again. The limits are in `insights.brakes`.
 
 ## Sending in batches

@@ -86,7 +86,7 @@ class MessageController extends Controller
                 'broadcast' => $filters['broadcast'] ? $workspace->broadcasts()->find($filters['broadcast'], ['id', 'name'])?->only('id', 'name') : null,
             ],
             'automations' => $workspace->automations()->orderBy('name')->get(['id', 'name']),
-            'broadcasts' => $workspace->broadcasts()->where('status', '!=', 'draft')->latest()->limit(100)->get(['id', 'name']),
+            'broadcasts' => $workspace->broadcasts()->hasGoneOut()->latest()->limit(100)->get(['id', 'name']),
         ]);
     }
 

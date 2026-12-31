@@ -110,6 +110,7 @@ const STATUS_BADGE_STYLES = {
     delivered: 'bg-emerald-400/10 text-emerald-300',
     active: 'bg-emerald-400/10 text-emerald-300',
     draft: 'bg-slate-400/10 text-slate-300',
+    scheduled: 'bg-sky-400/10 text-sky-200',
     queued: 'bg-slate-400/10 text-slate-300',
     held: 'bg-sky-400/10 text-sky-200',
     holdout: 'bg-violet-400/10 text-violet-200',

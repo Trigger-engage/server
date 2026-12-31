@@ -3,6 +3,7 @@
 namespace TriggerEngage\Server\Models;
 
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -14,6 +15,7 @@ class Broadcast extends Model
 
     protected $casts = [
         'settings' => 'array',
+        'scheduled_at' => 'datetime',
         'started_at' => 'datetime',
         'paused_at' => 'datetime',
         'unpaused_at' => 'datetime',
@@ -40,16 +42,39 @@ class Broadcast extends Model
         'stats_at' => 'datetime',
     ];
 
+    public const STATUS_SCHEDULED = 'scheduled';
+
+    /** Nobody has been sent these yet: still being written, or waiting for their time. */
+    public const UNSENT = ['draft', self::STATUS_SCHEDULED];
+
     /** The goal windows the composer offers, in days. */
     public const GOAL_WINDOWS = [1, 3, 7, 14, 30];
 
     /**
      * A broadcast can only be composed while it is still a draft; once it starts
-     * sending, its content is frozen.
+     * sending, its content is frozen. A scheduled one is frozen too: it goes
+     * out with nobody looking, so what goes out has to be what was scheduled.
      */
     public function isEditable(): bool
     {
         return $this->status === 'draft';
+    }
+
+    public function isScheduled(): bool
+    {
+        return $this->status === self::STATUS_SCHEDULED;
+    }
+
+    /** Nobody has been sent it, so it has no report. */
+    public function isUnsent(): bool
+    {
+        return in_array($this->status, self::UNSENT, true);
+    }
+
+    /** @param  Builder<Broadcast>  $query */
+    public function scopeHasGoneOut(Builder $query): void
+    {
+        $query->whereNotIn($query->qualifyColumn('status'), self::UNSENT);
     }
 
     public function isPaused(): bool
@@ -172,6 +197,13 @@ class Broadcast extends Model
         // filled in, so there the table has to be asked.
         return array_key_exists('no_goal', $this->getAttributes())
             || ($this->wasRecentlyCreated && Schema::hasColumn('broadcasts', 'no_goal'));
+    }
+
+    /** The same question for the migration that added scheduling. */
+    public function hasScheduleColumns(): bool
+    {
+        return array_key_exists('scheduled_at', $this->getAttributes())
+            || ($this->wasRecentlyCreated && Schema::hasColumn('broadcasts', 'scheduled_at'));
     }
 
     /**

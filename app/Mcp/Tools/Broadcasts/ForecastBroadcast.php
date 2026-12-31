@@ -52,7 +52,7 @@ class ForecastBroadcast extends Tool
     {
         /** @var Broadcast $broadcast */
         $broadcast = $this->findOwned(Broadcast::class, $arguments['broadcast_id'], $context, 'broadcast');
-        if (! $broadcast->isEditable()) {
+        if (! $broadcast->isUnsent()) {
             throw new ToolError("Broadcast {$broadcast->id} has already been sent. get_broadcast shows what it did, and how that compares with its forecast.");
         }
         if (! $broadcast->segment) {
