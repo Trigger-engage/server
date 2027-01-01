@@ -43,6 +43,24 @@ export function sendConfirmText(broadcast, verb = 'Send') {
     return `${verb} “${broadcast.name}” to ${audience.sendable.toLocaleString()} of the ${audience.total.toLocaleString()} people in ${segmentName}?${skippedSentence} ${finality}`;
 }
 
+// "Lagos time", from "Africa/Lagos".
+export const placeTime = (timezone) => `${(timezone || 'UTC').split('/').pop().replace(/_/g, ' ')} time`;
+
+// The time now on that clock, as a datetime-local field takes it.
+export function nowIn(timezone) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: timezone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+        .formatToParts(new Date()).map(({ type, value }) => [type, value]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+export const missedText = (when) => `This was supposed to go out ${when}, but it didn’t`;
+
+// Who a scheduled broadcast reaches, and when each of them gets it.
+export function scheduleText({ segment, bestHour }) {
+    return `It will go to everyone who is in ${segment ? `“${segment}”` : 'the segment'} at that time`
+        + (bestHour ? ', but not all at once. Each person will get it within 24 hours after that, at the time they usually open our messages.' : '.');
+}
+
 const people = (n) => `${n.toLocaleString()} ${n === 1 ? 'person' : 'people'}`;
 
 // What a pause is keeping back. `queued` is people it was still going out to;

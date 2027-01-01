@@ -183,7 +183,7 @@ class SegmentRuleValidator
     protected function normalizeBroadcastCondition(array $condition, int $workspaceId): array
     {
         $broadcast = Broadcast::query()->where('workspace_id', $workspaceId)->find((int) ($condition['broadcast_id'] ?? 0));
-        if (! $broadcast || $broadcast->isEditable()) {
+        if (! $broadcast || $broadcast->isUnsent()) {
             $this->fail('Broadcast conditions must reference a broadcast from this workspace that has been sent.');
         }
 

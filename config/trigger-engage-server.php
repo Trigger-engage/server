@@ -109,6 +109,8 @@ return [
     // moved for `stalled_after_minutes`, which means their jobs were lost. A
     // send stalled for longer than `give_up_after_hours` is not resumed: its
     // remaining recipients fail with a reason, and a person can retry them.
+    // A scheduled broadcast found more than `schedule_grace_minutes` after its
+    // time (the scheduler was down) goes back to being a draft instead.
     'broadcasts' => [
         'sync_inline_max' => (int) env('TRIGGER_ENGAGE_BROADCAST_SYNC_INLINE_MAX', 20),
         'sync_inline_seconds' => (int) env('TRIGGER_ENGAGE_BROADCAST_SYNC_INLINE_SECONDS', 20),
@@ -116,6 +118,7 @@ return [
         'tick_seconds' => (int) env('TRIGGER_ENGAGE_BROADCAST_TICK_SECONDS', 40),
         'stalled_after_minutes' => (int) env('TRIGGER_ENGAGE_BROADCAST_STALLED_AFTER_MINUTES', 10),
         'give_up_after_hours' => (int) env('TRIGGER_ENGAGE_BROADCAST_GIVE_UP_HOURS', 24),
+        'schedule_grace_minutes' => (int) env('TRIGGER_ENGAGE_BROADCAST_SCHEDULE_GRACE_MINUTES', 60),
     ],
 
     // Broadcast reports. `groups` splits results by profile properties, as

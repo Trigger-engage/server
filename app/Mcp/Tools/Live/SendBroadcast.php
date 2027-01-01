@@ -36,8 +36,8 @@ class SendBroadcast extends Tool
 
     public function description(): string
     {
-        return 'Send a draft broadcast to its segment, as Send in the dashboard does. This reaches real people and can\'t be '
-            .'undone. Two calls: the first returns a preview (who receives it and who is skipped and why, the channel, the '
+        return 'Send a draft broadcast to its segment now, as Send now in the dashboard does (a scheduled one goes out now '
+            .'instead of at its time; schedule_broadcast sets a time). This reaches real people and can\'t be undone. Two calls: the first returns a preview (who receives it and who is skipped and why, the channel, the '
             .'subject and the start of the message) and a confirmation; only the second call, with that confirmation, '
             .'sends. If the content or the audience changes in between, the confirmation stops working. Show the person the '
             .'preview and send only if they say yes. Follow progress with get_broadcast.';
@@ -66,8 +66,22 @@ class SendBroadcast extends Tool
 
     protected function guard(Model $subject, Context $context): void
     {
+        $this->guardReady($subject);
+
         /** @var Broadcast $subject */
-        if (! $subject->isEditable()) {
+        if ($this->audience->estimate($subject)['sendable'] === 0) {
+            throw new ToolError("Nobody in segment \"{$subject->segment->name}\" can receive this {$subject->channel}: everyone would be skipped. See get_broadcast for why.");
+        }
+
+        if ($subject->channel === 'email' && ($root = app(EmailLinks::class)->unusableSendingRoot()) !== null) {
+            throw new ToolError(app(EmailLinks::class)->sendRefusal($root));
+        }
+    }
+
+    /** Written, with a goal, and not sent to anyone yet. */
+    protected function guardReady(Broadcast $subject): void
+    {
+        if (! $subject->isUnsent()) {
             throw new ToolError("Broadcast \"{$subject->name}\" is {$subject->status}; only a draft can be sent. Use get_broadcast for its report.");
         }
 
@@ -77,14 +91,6 @@ class SendBroadcast extends Tool
 
         if ($subject->hasInsightColumns() && ! $subject->goalIsSettled()) {
             throw new ToolError("Broadcast \"{$subject->name}\" has no goal yet. Ask the person what it should get people to do, then set goal_event with update_broadcast_draft, or no_goal true if there is nothing to count.");
-        }
-
-        if ($this->audience->estimate($subject)['sendable'] === 0) {
-            throw new ToolError("Nobody in segment \"{$subject->segment->name}\" can receive this {$subject->channel}: everyone would be skipped. See get_broadcast for why.");
-        }
-
-        if ($subject->channel === 'email' && ($root = app(EmailLinks::class)->unusableSendingRoot()) !== null) {
-            throw new ToolError(app(EmailLinks::class)->sendRefusal($root));
         }
     }
 
@@ -99,6 +105,7 @@ class SendBroadcast extends Tool
             $subject->only('ab_metric', 'ab_test_percent', 'ab_winner_after_hours', 'steer_every_hours'),
             $subject->only('goal_event_id', 'goal_window_days', 'no_goal', 'holdout_percent', 'rest_tired', 'best_hour'),
             $subject->deadline_at?->getTimestamp(),
+            $subject->scheduled_at?->getTimestamp(),
             $subject->variants->map->only('key', 'weight', 'subject', 'preheader', 'body')->values()->all(),
             $subject->updated_at?->getTimestamp(),
             $subject->segment->people()->count(),
@@ -113,6 +120,7 @@ class SendBroadcast extends Tool
 
         return [
             'broadcast' => $subject->only('id', 'name', 'channel'),
+            ...($subject->isScheduled() ? ['scheduled_for' => $context->time($subject->scheduled_at)] : []),
             'audience' => [
                 'segment' => $subject->segment->only('id', 'name'),
                 ...$this->audience->estimate($subject),

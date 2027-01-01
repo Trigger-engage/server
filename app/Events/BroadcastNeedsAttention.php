@@ -14,7 +14,7 @@ class BroadcastNeedsAttention
     use Dispatchable;
 
     /**
-     * @param  string  $reason  bounces | complaints | no_clicks | worse_than_nothing (it paused itself), or no_clear_winner (an A/B test nobody won)
+     * @param  string  $reason  bounces | complaints | no_clicks | worse_than_nothing (it paused itself), no_clear_winner (an A/B test nobody won), or not_sent (it was scheduled and couldn't go out; the broadcast's schedule_error says why)
      */
     public function __construct(public Broadcast $broadcast, public string $reason) {}
 }

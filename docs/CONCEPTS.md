@@ -112,6 +112,11 @@ A one-time email, SMS, or push campaign to a **point-in-time snapshot** of a seg
 before sending means later membership changes never alter an in-flight campaign, suppressed and
 undeliverable people are skipped, and a draft can only be sent once.
 
+It can be sent at once or **scheduled** for a date and time on the workspace's clock. The snapshot is
+taken when it goes out, so it reaches whoever is in the segment then. What it says is locked while it
+waits; cancelling makes it a draft again. One that can't go out goes back to draft with the reason, and
+nobody gets it.
+
 A broadcast that is still sending can be **paused** and **unpaused**. Unpausing goes on to the people
 it hadn't reached, from the same snapshot and with the same message. Pausing doesn't call back what
 was already sent. A goal is counted for each person from when it was sent to them, so people reached

@@ -10,6 +10,7 @@ use TriggerEngage\Server\Mcp\Support\AutomationIndex;
 use TriggerEngage\Server\Mcp\Tool;
 use TriggerEngage\Server\Mcp\ToolError;
 use TriggerEngage\Server\Mcp\Tools\Drafts\Concerns\DraftsContent;
+use TriggerEngage\Server\Models\Broadcast;
 use TriggerEngage\Server\Models\Template;
 
 class UpdateTemplate extends Tool
@@ -70,6 +71,15 @@ class UpdateTemplate extends Tool
             throw new ToolError('Template '.$template->id.' is sent by live journeys: '
                 .collect($live)->map(fn ($automation) => '"'.$automation['name'].'" ('.$automation['id'].')')->implode(', ')
                 .'. Changing it would change what people receive next. Use duplicate_template, edit the copy, and point a journey draft at it.');
+        }
+
+        // A broadcast takes whatever it left blank (its sender, its preheader)
+        // from its template, and nobody looks again before a scheduled one goes.
+        $scheduled = Broadcast::query()->where('template_id', $template->id)->where('status', Broadcast::STATUS_SCHEDULED)->get(['id', 'name']);
+        if ($scheduled->isNotEmpty()) {
+            throw new ToolError('Scheduled broadcasts use template '.$template->id.': '
+                .$scheduled->map(fn (Broadcast $broadcast) => '"'.$broadcast->name.'" ('.$broadcast->id.')')->implode(', ')
+                .'. Changing it could change what people receive. Use duplicate_template and edit the copy.');
         }
 
         $changes = collect($arguments)->except(['template_id', 'subscription_topic'])->all();

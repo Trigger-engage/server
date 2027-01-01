@@ -41,8 +41,9 @@ class EngageTick extends Command
         $braked = $migrated ? $this->isolatedResult(fn () => app(BroadcastBrakes::class)->check(), 0) : 0;
         [$winners] = $this->isolatedResult(fn () => $broadcasts->sendDueWinners(), [0, 0]);
         $waves = $migrated ? $this->isolatedResult(fn () => app(BroadcastSteering::class)->steer(), 0) : 0;
-        // After the winners, so a winner sent just now on a sync queue starts
-        // going out in this same run.
+        [$scheduled, $missed] = $this->isolatedResult(fn () => $broadcasts->sendDueScheduled(), [0, 0]);
+        // After the winners and the scheduled ones, so what starts just now on
+        // a sync queue starts going out in this same run.
         [$broadcastSends, $cutOff, $givenUp] = $this->isolatedResult(fn () => $broadcasts->resumeStalled(), [0, 0, 0]);
 
         $debriefs = $migrated ? $this->isolatedResult(fn () => app(BroadcastDebrief::class)->writeDue(), 0) : 0;
@@ -74,7 +75,7 @@ class EngageTick extends Command
             $this->isolated(fn () => app(BroadcastStats::class)->refreshDue());
         }
 
-        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s), sent or re-dispatched {$broadcastSends} broadcast recipient(s), settled {$cutOff} cut-off send(s), gave up on {$givenUp} stale recipient(s), paused {$braked} broadcast(s) that were going wrong, sent {$waves} wave(s), wrote {$debriefs} debrief(s).");
+        $this->info("Woke {$due->count()} delayed run(s), resolved {$dueEventWaits->count()} event wait(s), re-dispatched {$redispatched} stalled run(s), gave up on {$abandoned}, recomputed {$recomputedSegments} rule segment(s), sent {$winners} A/B winner(s), started {$scheduled} scheduled broadcast(s), couldn't start {$missed}, sent or re-dispatched {$broadcastSends} broadcast recipient(s), settled {$cutOff} cut-off send(s), gave up on {$givenUp} stale recipient(s), paused {$braked} broadcast(s) that were going wrong, sent {$waves} wave(s), wrote {$debriefs} debrief(s).");
 
         return self::SUCCESS;
     }

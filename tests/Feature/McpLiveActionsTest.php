@@ -81,7 +81,7 @@ class McpLiveActionsTest extends TestCase
 
         config(['trigger-engage-server.mcp.live' => true]);
         $tools = collect($this->mcp($this->key, 'tools/list')->json('result.tools'))->keyBy('name');
-        $this->assertCount(45, $tools);
+        $this->assertCount(47, $tools);
         $this->assertSame(['readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => false, 'openWorldHint' => false],
             collect($tools['send_broadcast']['annotations'])->except('title')->all());
         $this->assertTrue($this->tool($this->key, 'get_workspace')['mcp']['can_act']);
@@ -342,5 +342,68 @@ class McpLiveActionsTest extends TestCase
         Mail::assertSent(TemplatedMail::class, 1);
         Mail::assertSent(TemplatedMail::class, fn (TemplatedMail $mail) => $mail->hasTo('user-3@example.com'));
         $this->assertSame('completed', $broadcast->refresh()->status);
+    }
+
+    public function test_a_broadcast_is_scheduled_moved_and_cancelled_on_the_second_call(): void
+    {
+        $this->travelTo('2026-12-31 09:00:00');
+        $this->workspace->update(['timezone' => 'Africa/Lagos']);
+        $this->identify('user-1', ['email' => 'ada@example.com']);
+        $broadcast = Broadcast::findOrFail($this->draftBroadcast());
+        $call = fn (string $tool, array $arguments = []) => $this->tool($this->key, $tool, ['broadcast_id' => $broadcast->id, ...$arguments]);
+        $refused = fn (string $tool, array $arguments = []) => $this->toolError($this->key, $tool, ['broadcast_id' => $broadcast->id, ...$arguments]);
+
+        $this->assertStringContainsString('already passed', $refused('schedule_broadcast', ['send_at' => '2026-12-31T09:30']));
+        $this->assertStringContainsString('Invalid arguments', $refused('schedule_broadcast', ['send_at' => '2027-01-05']));
+        $this->assertStringContainsString('not scheduled', $refused('cancel_broadcast_schedule'));
+
+        $preview = $call('schedule_broadcast', ['send_at' => '2027-01-05T09:00']);
+        $this->assertFalse($preview['done']);
+        $this->assertSame('on Tuesday, 5 January 2027 at 9:00am, Lagos time', $preview['preview']['goes_out']);
+        $this->assertSame('2027-01-05T09:00:00+01:00', $preview['preview']['goes_out_at']);
+        $this->assertSame(1, $preview['preview']['audience']['sendable']);
+        $this->assertArrayNotHasKey('cannot_be_undone', $preview['preview']);
+        $this->assertSame('draft', $broadcast->refresh()->status, 'A preview schedules nothing.');
+
+        // The person said yes to 9am on Tuesday and nothing else.
+        $refused('schedule_broadcast', ['send_at' => '2027-01-06T09:00', 'confirmation' => $preview['confirmation']]);
+        $this->assertSame('draft', $broadcast->refresh()->status);
+
+        $done = $call('schedule_broadcast', ['send_at' => '2027-01-05T09:00', 'confirmation' => $preview['confirmation']]);
+        $this->assertSame(['scheduled', '2027-01-05T09:00:00+01:00'], [$done['broadcast']['status'], $done['scheduled_for']]);
+        $this->assertDatabaseHas('engage_audit_events', ['action' => 'schedule_broadcast', 'subject_id' => $broadcast->id, 'actor' => 'api-key:default']);
+        $this->assertSame('2027-01-05T09:00:00+01:00', $call('get_broadcast')['broadcast']['scheduled_for']);
+        $this->assertSame($broadcast->id, $this->tool($this->key, 'list_broadcasts', ['status' => 'scheduled'])['items'][0]['id']);
+        $this->assertStringContainsString('It is scheduled for', json_encode($this->tool($this->key, 'diagnose_delivery', ['external_id' => 'user-1', 'broadcast_id' => $broadcast->id])));
+
+        // An offset in the time is taken as written.
+        $moved = $call('schedule_broadcast', ['send_at' => '2027-01-05T09:00+00:00']);
+        $this->assertSame(['2027-01-05T10:00:00+01:00', '2027-01-05T09:00:00+01:00'], [$moved['preview']['goes_out_at'], $moved['preview']['instead_of']]);
+
+        $preview = $call('cancel_broadcast_schedule');
+        $this->assertSame('scheduled', $broadcast->refresh()->status, 'A preview cancels nothing.');
+        $call('cancel_broadcast_schedule', ['confirmation' => $preview['confirmation']]);
+        $this->assertSame('draft', $broadcast->refresh()->status);
+        Mail::assertNothingSent();
+    }
+
+    /** Drafting reaches nobody by itself, and a scheduled broadcast goes out with nobody looking. */
+    public function test_drafting_tools_cannot_change_what_a_scheduled_broadcast_sends_or_to_whom(): void
+    {
+        $this->identify('user-1', ['email' => 'ada@example.com']);
+        $segment = $this->workspace->segments()->create(['name' => 'Members', 'type' => Segment::TYPE_RULE, 'rules' => ['match' => 'all', 'conditions' => []]]);
+        $broadcast = Broadcast::findOrFail($this->draftBroadcast());
+        $broadcast->update(['segment_id' => $segment->id, 'status' => 'scheduled', 'scheduled_at' => now()->addDay()]);
+        config(['trigger-engage-server.mcp.live' => false]);
+
+        $this->assertStringContainsString("can't be edited", $this->toolError($this->key, 'update_broadcast_draft', ['broadcast_id' => $broadcast->id, 'subject' => 'Changed']));
+        $this->assertStringContainsString('Scheduled broadcasts use template', $this->toolError($this->key, 'update_template', ['template_id' => $this->template->id, 'from_name' => 'Someone else']));
+        $this->assertStringContainsString('Scheduled broadcasts go to segment', $this->toolError($this->key, 'update_segment', [
+            'segment_id' => $segment->id, 'rules' => ['match' => 'all', 'conditions' => [['kind' => 'attribute', 'key' => 'plan', 'operator' => 'equals', 'value' => 'free']]],
+        ]));
+
+        $broadcast->update(['status' => 'draft']);
+        $this->tool($this->key, 'update_broadcast_draft', ['broadcast_id' => $broadcast->id, 'subject' => 'Changed']);
+        $this->assertSame('Changed', $broadcast->refresh()->subject);
     }
 }

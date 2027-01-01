@@ -927,3 +927,24 @@ Added 2026-12-30.
   many, and whether any hard bounce has ever been reported.
 - New columns, in the same migration as broadcast reports: `suppressions.address`, `people.email_ok_at`.
 - Tests: `DeadAddressTest`. Guide: `docs/guides/subscriptions.md`.
+
+## Broadcasts can be scheduled (v0.2.0)
+
+Added 2026-12-31.
+
+- **Send later** in the composer sets a date and time on the workspace's clock, for email, SMS and push.
+  `engage:tick` starts it, so it goes out within a minute of its time. It goes to whoever is in the
+  segment then, not when it was scheduled.
+- **Until it goes out** its page and the broadcast list say when, and anyone can change the time, send it
+  at once or cancel. Its content is locked; cancelling makes it a draft again.
+- **If it can't go out**, nobody gets it. It becomes a draft again, its page says why, and
+  `BroadcastNeedsAttention` fires with the reason `not_sent`. The reasons are an empty segment, a deadline
+  that has passed, emails on hold, and being found more than an hour late
+  (`TRIGGER_ENGAGE_BROADCAST_SCHEDULE_GRACE_MINUTES`).
+- The forecast's deadline warning counts from the scheduled time.
+- **MCP.** `schedule_broadcast` and `cancel_broadcast_schedule` are live tools (preview, then confirm).
+  `get_broadcast` returns `scheduled_for` and `missed_schedule`. The drafting tools can't change a
+  scheduled broadcast, its segment's rules or its template.
+- **Migration.** `scheduled_at` and `schedule_error` on `broadcasts`. "Send later" stays hidden until it
+  has run; everything else works without it.
+- Tests: `BroadcastScheduleTest` (20) and two in `McpLiveActionsTest`.

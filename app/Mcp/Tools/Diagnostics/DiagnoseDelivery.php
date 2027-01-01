@@ -356,8 +356,8 @@ class DiagnoseDelivery extends Tool
         $segment = $broadcast->segment?->name ?? 'its segment';
         $sent = [];
 
-        if ($broadcast->isEditable()) {
-            $this->check('Broadcast sent', 'info', 'It is still a draft, so nobody has received it. The checks below say whether this person would.');
+        if ($broadcast->isUnsent()) {
+            $this->check('Broadcast sent', 'info', ($broadcast->isScheduled() ? 'It is scheduled for '.$this->context->time($broadcast->scheduled_at) : 'It is still a draft').', so nobody has received it. The checks below say whether this person would.');
             $this->check('In the audience', $membership ? 'pass' : 'fail', $membership ? "They are in segment \"{$segment}\"." : "They are not in segment \"{$segment}\", so they would not receive it.");
         } elseif ($recipient) {
             $message = $recipient->message;
@@ -393,7 +393,7 @@ class DiagnoseDelivery extends Tool
                 ...$broadcast->only('id', 'name', 'channel', 'status'),
                 'segment' => $broadcast->segment?->only('id', 'name'),
                 'started_at' => $this->context->time($broadcast->started_at),
-                'url' => $this->context->url($broadcast->isEditable() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
+                'url' => $this->context->url($broadcast->isUnsent() ? 'broadcasts.edit' : 'broadcasts.show', $broadcast),
             ],
             'recipient' => $recipient ? [
                 'status' => $recipient->status,

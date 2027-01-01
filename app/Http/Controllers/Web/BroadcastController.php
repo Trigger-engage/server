@@ -18,6 +18,7 @@ use TriggerEngage\Server\Models\BroadcastRecipient;
 use TriggerEngage\Server\Models\BroadcastVariant;
 use TriggerEngage\Server\Models\Channel;
 use TriggerEngage\Server\Models\Template;
+use TriggerEngage\Server\Models\Workspace;
 use TriggerEngage\Server\Services\BroadcastAudience;
 use TriggerEngage\Server\Services\BroadcastAudiences;
 use TriggerEngage\Server\Services\BroadcastForecast;
@@ -30,6 +31,7 @@ use TriggerEngage\Server\Services\BroadcastStats;
 use TriggerEngage\Server\Services\BroadcastTemplates;
 use TriggerEngage\Server\Services\BroadcastVariants;
 use TriggerEngage\Server\Support\EventWords;
+use TriggerEngage\Server\Support\SayWhen;
 
 class BroadcastController extends Controller
 {
@@ -69,6 +71,7 @@ class BroadcastController extends Controller
                 // Drafts get a pre-send audience estimate so the send confirmation
                 // can say "sends to 3 of 8" BEFORE the surprise, not after it.
                 'audience' => $broadcast->status === 'draft' ? $this->audiencePreview($broadcast) : null,
+                ...$this->scheduleFields($broadcast, $workspace),
                 'needs_goal' => $broadcast->status === 'draft' && $broadcast->hasInsightColumns() && ! $broadcast->goalIsSettled(),
             ]),
         ]);
@@ -117,7 +120,8 @@ class BroadcastController extends Controller
                 'segment' => $broadcast->segment?->only('id', 'name'),
                 'template' => $broadcast->template?->only('id', 'name'),
                 'delivery_channel' => $broadcast->channelConfiguration?->only('id', 'name', 'driver'),
-                'audience' => $broadcast->isEditable() ? $this->audiencePreview($broadcast) : null,
+                'audience' => $broadcast->isUnsent() ? $this->audiencePreview($broadcast) : null,
+                ...$this->scheduleFields($broadcast, $workspace),
                 'ab_metric' => $broadcast->abMetric(),
                 'ab_test_percent' => $broadcast->ab_test_percent,
                 'ab_winner_after_hours' => $broadcast->ab_winner_after_hours,
@@ -137,7 +141,7 @@ class BroadcastController extends Controller
             ],
             // Deferred: it reads every message this audience got lately, and
             // the editor shouldn't wait for that. Reloaded after each save.
-            'forecast' => $broadcast->isEditable() && $broadcast->segment
+            'forecast' => $broadcast->isUnsent() && $broadcast->segment
                 ? Inertia::defer(fn () => app(BroadcastForecast::class)->for($broadcast))
                 : null,
             'events' => $workspace->events()->orderBy('name')->get(['id', 'name'])->map(fn ($event) => [...$event->only('id', 'name'), 'words' => EventWords::for($event->name)]),
@@ -153,7 +157,9 @@ class BroadcastController extends Controller
         $workspace = $request->attributes->get('workspace');
         abort_unless($broadcast->workspace_id === $workspace->id, 404);
         if (! $broadcast->isEditable()) {
-            throw ValidationException::withMessages(['broadcast' => 'This broadcast has already been sent and can no longer be edited.']);
+            throw ValidationException::withMessages(['broadcast' => $broadcast->isScheduled()
+                ? 'This broadcast is already scheduled. Cancel the schedule first, then you can edit the message.'
+                : 'This broadcast has already been sent and can no longer be edited.']);
         }
         $data = $request->validate([
             ...$this->contentRules(),
@@ -219,6 +225,35 @@ class BroadcastController extends Controller
 
         return redirect()->route('engage.broadcasts.show', $broadcast)
             ->with('success', "Broadcast queued for {$count} recipients.");
+    }
+
+    /** Set the time a broadcast goes out by itself, or move it. */
+    public function schedule(Request $request, Broadcast $broadcast, BroadcastSender $sender): RedirectResponse
+    {
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($broadcast->workspace_id === $workspace->id, 404);
+        $data = $request->validate(['scheduled_at' => BroadcastSettings::momentRule()], [
+            'scheduled_at.*' => 'Choose a date and time.',
+        ]);
+        $timezone = SayWhen::timezone($workspace);
+        $moved = $broadcast->isScheduled();
+
+        $sender->schedule($broadcast, $at = BroadcastSettings::moment($data['scheduled_at'], $timezone));
+
+        return redirect()->route('engage.broadcasts.edit', $broadcast)
+            ->with('success', ($moved ? 'Time changed. It will go out ' : 'Scheduled. It will go out ').SayWhen::at($at, $timezone).'.');
+    }
+
+    /** Back to being a draft. Nothing goes out. */
+    public function cancelSchedule(Request $request, Broadcast $broadcast, BroadcastSender $sender): RedirectResponse
+    {
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($broadcast->workspace_id === $workspace->id, 404);
+
+        $sender->cancelSchedule($broadcast);
+
+        return redirect()->route('engage.broadcasts.edit', $broadcast)
+            ->with('success', 'Cancelled. It won’t go out, and you can edit it again.');
     }
 
     /** Stop a broadcast partway, from the list or from its report. */
@@ -303,8 +338,9 @@ class BroadcastController extends Controller
         $workspace = $request->attributes->get('workspace');
         abort_unless($broadcast->workspace_id === $workspace->id, 404);
 
-        // A draft has no outcomes yet — its page is the composer.
-        if ($broadcast->status === 'draft') {
+        // A draft has no outcomes yet, and neither has one waiting for its
+        // time — their page is the composer.
+        if ($broadcast->isUnsent()) {
             return redirect()->route('engage.broadcasts.edit', $broadcast);
         }
 
@@ -370,7 +406,7 @@ class BroadcastController extends Controller
         return Inertia::render('Broadcasts/Compare', [
             'workspace' => $workspace->only('id', 'public_id', 'name', 'timezone'),
             'filters' => ['channel' => $channel, 'segment' => $segment?->id],
-            'segments' => $workspace->segments()->whereHas('broadcasts', fn ($query) => $query->where('status', '!=', 'draft'))->orderBy('name')->get(['id', 'name']),
+            'segments' => $workspace->segments()->whereHas('broadcasts', fn ($query) => $query->hasGoneOut())->orderBy('name')->get(['id', 'name']),
             'league' => Inertia::defer(fn () => $league->for($workspace, $channel, $segment?->id)),
         ]);
     }
@@ -446,6 +482,24 @@ class BroadcastController extends Controller
                 "variants.{$index}.body" => 'Version '.(['A', 'B', 'C', 'D'][$index] ?? $index + 1).': '.collect($exception->errors())->flatten()->first(),
             ]);
         }
+    }
+
+    /**
+     * When it goes out, or the time it missed and why.
+     *
+     * @return array<string, mixed>
+     */
+    protected function scheduleFields(Broadcast $broadcast, Workspace $workspace): array
+    {
+        $timezone = SayWhen::timezone($workspace);
+
+        return [
+            'can_schedule' => $broadcast->isUnsent() && $broadcast->hasScheduleColumns(),
+            // As a datetime-local field takes it, on the workspace's clock.
+            'scheduled_at' => $broadcast->isUnsent() ? $broadcast->scheduled_at?->copy()->setTimezone($timezone)->format('Y-m-d\TH:i') : null,
+            'scheduled_for' => $broadcast->isUnsent() && $broadcast->scheduled_at ? SayWhen::at($broadcast->scheduled_at, $timezone) : null,
+            'schedule_error' => $broadcast->status === 'draft' ? $broadcast->schedule_error : null,
+        ];
     }
 
     /** @return array{total: int, sendable: int, no_destination: int, suppressed: int, unsubscribed_from_topic: int} */

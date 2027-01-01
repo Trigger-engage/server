@@ -29,6 +29,23 @@ class BroadcastSettings
     }
 
     /**
+     * A moment to schedule for. Always with a time: a bare date would be taken
+     * as midnight and send in the middle of the night.
+     *
+     * @return array<int, mixed>
+     */
+    public static function momentRule(): array
+    {
+        return ['required', 'string', 'date_format:Y-m-d\TH:i,Y-m-d H:i,Y-m-d\TH:i:s,Y-m-d H:i:s,Y-m-d\TH:iP,Y-m-d\TH:i:sP,Y-m-d\TH:ip,Y-m-d\TH:i:sp'];
+    }
+
+    /** What someone typed, on the workspace's clock unless it names its own offset, as the app stores it. */
+    public static function moment(string $value, string $timezone): Carbon
+    {
+        return Carbon::parse($value, $timezone)->setTimezone(config('app.timezone'));
+    }
+
+    /**
      * The columns to store, checked against each other and against what the
      * draft already has. Only what was passed is returned.
      *
@@ -55,7 +72,7 @@ class BroadcastSettings
         }
 
         if (filled($changes['deadline_at'] ?? null)) {
-            $deadline = Carbon::parse($changes['deadline_at'], $timezone)->setTimezone(config('app.timezone'));
+            $deadline = self::moment($changes['deadline_at'], $timezone);
             if ($deadline->isPast()) {
                 throw ValidationException::withMessages(['deadline_at' => 'This deadline has already passed. Choose a later one, or clear it.']);
             }

@@ -9,8 +9,8 @@ By default it only reads. There are two more levels, each switched on separately
 
 - **Drafting:** an agent can also write templates, segments, broadcast drafts and journey drafts, and
   send tests to its own inbox. Nothing it makes reaches a person. See [Drafting](#drafting).
-- **Live actions:** an agent can also publish or pause journeys, and send, pause or unpause
-  broadcasts, each only after a preview and a second, confirmed call. See
+- **Live actions:** an agent can also publish or pause journeys, and schedule, send, pause or
+  unpause broadcasts, each only after a preview and a second, confirmed call. See
   [Live actions](#live-actions).
 
 ## Where it lives
@@ -160,7 +160,9 @@ after they say yes. Clients see the tools marked destructive, so they ask before
 |---|---|---|
 | `publish_automation` | What goes live, what it replaces, people mid-journey (they stay on their version), trigger events in the last 7 days | Publishes the draft as a new version (re-checked against the editor's builder first), or resumes a paused journey that has no draft |
 | `pause_automation` | People mid-journey (they carry on), trigger events in the last 7 days | Stops new runs |
-| `send_broadcast` | Who receives it and who is skipped and why, the channel, sender, subject and the start of the message; under an A/B test, each version's share and subject, how many are tested now and held for the winner, and how the winner is picked | Sends the draft to its segment; refused if nobody could receive it. Changing a version voids the confirmation |
+| `send_broadcast` | Who receives it and who is skipped and why, the channel, sender, subject and the start of the message; under an A/B test, each version's share and subject, how many are tested now and held for the winner, and how the winner is picked | Sends the draft, or a scheduled one ahead of its time, to its segment; refused if nobody could receive it. Changing a version voids the confirmation |
+| `schedule_broadcast` | Everything `send_broadcast` shows, with when it goes out and, if it was already scheduled, the time it replaces | Schedules the draft, or moves one that is scheduled. `send_at` is a date and time on the workspace's clock unless it carries an offset. Refused if the time has passed, is over a year away, or is after the message's deadline. The confirmation covers that time only |
+| `cancel_broadcast_schedule` | When it was going to go out | Makes it a draft again. Refused once it has started; pause it instead |
 | `send_broadcast_winner` | How many are waiting for the winner, each version's test results, the version going out (the leader unless `version` names another) with its subject and the start of its message | Sends that version to everyone the A/B test group held back, as the delivery report's button does; once only. Refused with no leader and no `version`. A new leader voids a confirmation given for "the leader" |
 | `pause_broadcast` | How many already got it, how many will wait, and how many are held for an A/B winner | Stops the send for everyone it hasn't reached. Refused unless it is sending or waiting to send an A/B winner on its own. The counts moving doesn't void the confirmation, because they move with every message |
 | `unpause_broadcast` | How long it has been paused, how many already got it and how many it goes to now | Carries on with the people it hadn't reached; nobody gets it twice |
@@ -168,7 +170,11 @@ after they say yes. Clients see the tools marked destructive, so they ask before
 
 Broadcast sends are dispatched after the response goes out, so the agent's request isn't held open. On a
 sync queue a send to more than 20 people is left to `engage:tick`, which sends about 100 a minute. Follow
-progress with `get_broadcast`. Every action is recorded in the
+progress with `get_broadcast`, which also gives a scheduled one's time in `scheduled_for` and, for one that
+couldn't go out, the reason in `missed_schedule`.
+
+While a broadcast is scheduled the drafting tools can't change it, its segment's rules or its template,
+since it goes out with nobody looking. Every action is recorded in the
 audit trail.
 
 ## Privacy
@@ -196,7 +202,7 @@ audit trail.
 | `TRIGGER_ENGAGE_MCP_DISABLED_TOOLS` | empty | Comma-separated tool names to switch off |
 | `TRIGGER_ENGAGE_MCP_WRITES` | `false` | Offer the drafting tools to server-key callers |
 | `TRIGGER_ENGAGE_MCP_TEST_RECIPIENT` | empty | The only address `send_test` delivers to for server-key callers; empty = no test sends |
-| `TRIGGER_ENGAGE_MCP_LIVE` | `false` | Offer the live tools (publish, pause, unpause, send, retry) to server-key callers |
+| `TRIGGER_ENGAGE_MCP_LIVE` | `false` | Offer the live tools (publish, pause, unpause, schedule, send, retry) to server-key callers |
 
 ### Embedded hosts with their own auth
 
